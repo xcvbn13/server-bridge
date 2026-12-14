@@ -12,7 +12,7 @@ export default function Layout({ children, user, onLogout }: { children: ReactNo
   return (
     <div className="page">
       <header className="bar">
-        <strong>RaspBerryPi-Bridge</strong>
+        <strong>Server Bridge</strong>
         <Link to="/">Devices</Link>
         <Link to="/groups">Groups</Link>
         {user?.role === 'admin' && <Link to="/users">Users</Link>}

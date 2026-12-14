@@ -45,7 +45,7 @@ func TestTerminalCredential(t *testing.T) {
 	if cred == nil || cred.Uid != 0 || home == "" {
 		t.Fatalf("unexpected root credential: %+v home=%q", cred, home)
 	}
-	if _, _, err := terminalCredential("no-such-user-rpibridge"); err == nil {
+	if _, _, err := terminalCredential("no-such-user-server-bridge"); err == nil {
 		t.Fatal("expected error for unknown user")
 	}
 }

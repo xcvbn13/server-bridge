@@ -1,8 +1,8 @@
-# RaspBerryPi-Bridge
+# Server Bridge
 
-Self-hosted remote access for Raspberry Pi. Own your devices, skip the account
-limits of a hosted service. One small agent on each Pi dials **out** to your
-server — no port forwarding, no public Pi.
+Self-hosted remote access for Linux machines — Raspberry Pi, servers, desktops.
+Own your devices, skip the account limits of a hosted service. One small agent
+on each machine dials **out** to your server — no port forwarding, no public host.
 
 The web app gives you browser-based remote desktop (noVNC) per device, with a
 single RBAC rule that decides who may open a stream.
@@ -69,7 +69,7 @@ curl -fsSL https://<your-domain>/install.sh | \
   sudo bash -s -- --server https://<your-domain> --token <JOIN_TOKEN>
 ```
 
-`/install.sh` is served from the web directory and `/download/rpibridge-linux-*`
+`/install.sh` is served from the web directory and `/download/server-bridge-linux-*`
 from binaries embedded at Docker build time, so the one-liner works against
 your own deployment. Set `RELEASE_BASE` to override with GitHub releases.
 
@@ -77,7 +77,7 @@ The web terminal runs as the user that ran the installer (`$SUDO_USER`), not
 root. Override at runtime with `--shell-user <name>`; omit it to keep the agent
 user (root for the systemd unit).
 
-Or from a checkout (reads a local `./rpibridge` binary if present):
+Or from a checkout (reads a local `./server-bridge` binary if present):
 
 ```bash
 sudo ./install.sh --server https://<your-domain> --token <JOIN_TOKEN>
@@ -95,18 +95,18 @@ The VNC server always binds `127.0.0.1` only — the agent is the only thing tha
 talks to it. Useful flags: `--mode wayland|x11|none` to override detection,
 `--binary PATH` to install a local build, `--dry-run` to preview.
 
-Re-running is safe: if `/etc/rpibridge/agent.json` exists, omit `--token` to
+Re-running is safe: if `/etc/server-bridge/agent.json` exists, omit `--token` to
 keep the enrollment and just refresh the service/VNC config.
 
 ### Building the agent yourself
 
 ```bash
-GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o bin/rpibridge ./cmd/rpibridge   # Pi 4/5 64-bit
-GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 go build -o bin/rpibridge ./cmd/rpibridge  # 32-bit
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o bin/server-bridge ./cmd/server-bridge   # Pi 4/5 64-bit
+GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 go build -o bin/server-bridge ./cmd/server-bridge  # 32-bit
 ```
 
 Release assets are expected at
-`.../releases/latest/download/rpibridge-linux-{arm64,armv7,amd64}`.
+`.../releases/latest/download/server-bridge-linux-{arm64,armv7,amd64}`.
 
 ### If enrollment fails with a DNS timeout
 
@@ -119,14 +119,14 @@ old install manually:
 ```bash
 getent ahostsv4 bridge.example.com
 echo "<IP> bridge.example.com" | sudo tee -a /etc/hosts
-sudo systemctl restart rpibridge-agent   # or re-run the installer
+sudo systemctl restart server-bridge-agent   # or re-run the installer
 ```
 
 ## Build from source
 
 ```bash
 # backend + agent
-go build -o bin/rpibridge ./cmd/rpibridge
+go build -o bin/server-bridge ./cmd/server-bridge
 
 # web
 cd web && npm install && npm run build   # outputs web/dist
@@ -135,9 +135,9 @@ cd web && npm install && npm run build   # outputs web/dist
 Run the server locally (needs Postgres):
 
 ```bash
-export DATABASE_URL='postgres://rpibridge:rpibridge@localhost:5432/rpibridge?sslmode=disable'
+export DATABASE_URL='postgres://server-bridge:server-bridge@localhost:5432/server-bridge?sslmode=disable'
 export SECURE_COOKIES=false          # only for plain-HTTP local dev
-go run ./cmd/rpibridge server
+go run ./cmd/server-bridge server
 cd web && npm run dev                # http://localhost:5173, proxies /api
 ```
 
@@ -153,7 +153,7 @@ cd web && npm run dev                # http://localhost:5173, proxies /api
 | `ADMIN_USERNAME` | – | first admin, created only when `users` is empty |
 | `ADMIN_PASSWORD` | – | password for the seeded admin (min 8 chars) |
 
-Agent config lives at `/etc/rpibridge/agent.json` (mode `0600`): server URL,
+Agent config lives at `/etc/server-bridge/agent.json` (mode `0600`): server URL,
 device id, secret.
 
 ## Security

@@ -20,13 +20,13 @@ jobs:
           mkdir -p dist
           for arch in amd64 arm64; do
             GOOS=linux GOARCH=$arch CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" \
-              -o dist/rpibridge-linux-$arch ./cmd/rpibridge
+              -o dist/server-bridge-linux-$arch ./cmd/server-bridge
           done
           GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" \
-            -o dist/rpibridge-linux-armv7 ./cmd/rpibridge
-          (cd dist && sha256sum rpibridge-linux-* > SHA256SUMS)
+            -o dist/server-bridge-linux-armv7 ./cmd/server-bridge
+          (cd dist && sha256sum server-bridge-linux-* > SHA256SUMS)
       - uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/rpibridge-linux-*
+            dist/server-bridge-linux-*
             dist/SHA256SUMS

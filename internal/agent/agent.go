@@ -1,5 +1,6 @@
-// Package agent runs on the Raspberry Pi: enroll once, then keep one outbound
-// connection to the server and serve stream requests (vnc/shell/files).
+// Package agent runs on the target machine (Pi, server, desktop): enroll once,
+// then keep one outbound connection to the server and serve stream requests
+// (vnc/shell/files).
 package agent
 
 import (
@@ -7,9 +8,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -27,7 +30,7 @@ import (
 	"github.com/creack/pty"
 	"github.com/hashicorp/yamux"
 
-	"github.com/xcvbn13/raspberrypi-bridge/internal/proto"
+	"github.com/xcvbn13/server-bridge/internal/proto"
 )
 
 type config struct {
@@ -51,7 +54,7 @@ type settings struct {
 func Run(args []string) {
 	configureResolver()
 	fs := flag.NewFlagSet("agent", flag.ExitOnError)
-	configPath := fs.String("config", "/etc/rpibridge/agent.json", "config file path")
+	configPath := fs.String("config", defaultConfigPath, "config file path")
 	serverURL := fs.String("server", "", "server URL, e.g. https://bridge.example.com")
 	token := fs.String("token", "", "join token from the web UI (enroll mode)")
 	name := fs.String("name", "", "device name (enroll mode)")
@@ -128,9 +131,16 @@ func configureResolver() {
 	}
 }
 
+const defaultConfigPath = "/etc/server-bridge/agent.json"
+const legacyConfigPath = "/etc/rpibridge/agent.json"
+
 func loadConfig(path string) (config, error) {
 	var c config
 	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) && path == defaultConfigPath {
+		// Pre-rebrand installs keep their config at the legacy path.
+		b, err = os.ReadFile(legacyConfigPath)
+	}
 	if err != nil {
 		return c, err
 	}
@@ -162,7 +172,7 @@ func enroll(serverURL, token, name, path string) error {
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		return err
 	}
-	// SUDO_USER is set when the installer (or a manual `sudo rpibridge agent`)
+	// SUDO_USER is set when the installer (or a manual `sudo server-bridge agent`)
 	// enrolls. Remember it so the web terminal runs as that user, not root.
 	termUser := os.Getenv("SUDO_USER")
 	if termUser == "root" {
@@ -181,16 +191,21 @@ func enroll(serverURL, token, name, path string) error {
 	return nil
 }
 
-const agentUnitPath = "/etc/systemd/system/rpibridge-agent.service"
+const agentUnitPath = "/etc/systemd/system/server-bridge-agent.service"
+const legacyUnitPath = "/etc/systemd/system/rpibridge-agent.service"
 
 // restartAgentService makes a running daemon pick up the freshly enrolled
 // config. Without it the old process keeps the old secret and the server
 // answers 401 forever.
 func restartAgentService() {
-	if _, err := os.Stat(agentUnitPath); err != nil {
-		return
+	unit := agentUnitPath
+	if _, err := os.Stat(unit); err != nil {
+		if _, err := os.Stat(legacyUnitPath); err != nil {
+			return // not systemd-managed; installer handles the service
+		}
+		unit = legacyUnitPath
 	}
-	out, err := exec.Command("systemctl", "restart", "rpibridge-agent.service").CombinedOutput()
+	out, err := exec.Command("systemctl", "restart", filepath.Base(unit)).CombinedOutput()
 	if err != nil {
 		log.Printf("enroll: could not restart agent service: %v (%s)", err, strings.TrimSpace(string(out)))
 		return

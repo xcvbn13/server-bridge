@@ -13,7 +13,7 @@ import (
 //go:embed all:downloads
 var downloadsFS embed.FS
 
-var downloadNameRe = regexp.MustCompile(`^(rpibridge-linux-[a-z0-9]+|SHA256SUMS)$`)
+var downloadNameRe = regexp.MustCompile(`^(server-bridge-linux-[a-z0-9]+|SHA256SUMS)$`)
 
 func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")

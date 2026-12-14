@@ -15,7 +15,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/hashicorp/yamux"
 
-	"github.com/xcvbn13/raspberrypi-bridge/internal/proto"
+	"github.com/xcvbn13/server-bridge/internal/proto"
 )
 
 // handleAgent accepts the single outbound connection from a device and serves

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# RaspBerryPi-Bridge one-shot installer for Raspberry Pi OS.
+# Server Bridge one-shot installer for Raspberry Pi OS and other Debian-based Linux.
 #
 # Detects the desktop, configures a VNC server bound to loopback only,
 # enrolls this device and installs the agent as a systemd service. After this
@@ -7,12 +7,18 @@
 #
 # Usage:
 #   sudo ./install.sh --server https://bridge.example.com --token <JOIN_TOKEN>
+#   sudo ./install.sh --uninstall
 #
 # Options:
 #   --server URL      dashboard URL
 #   --token TOKEN     join token from the dashboard
-#   --mode MODE       auto (default) | wayland | x11 | none
-#   --binary PATH     use a local rpibridge binary instead of downloading
+#   --mode MODE       auto (default) | wayland | x11 | dummy | none
+#                     dummy: headless X11 box without a monitor — installs
+#                     xserver-xorg-video-dummy, a 1920x1080 virtual display and
+#                     lightdm autologin (needs a desktop installed)
+#   --uninstall       remove the agent, services, apt packages and files this
+#                     installer added, then exit
+#   --binary PATH     use a local server-bridge binary instead of downloading
 #   --dry-run         print what would happen, change nothing
 set -euo pipefail
 
@@ -21,11 +27,13 @@ TOKEN="${BRIDGE_TOKEN:-}"
 MODE="auto"
 BINARY=""
 DRY=0
+UNINSTALL=0
 RELEASE_BASE="${RELEASE_BASE:-}" # defaults to the --server itself (self-hosted)
-CONFIG=/etc/rpibridge/agent.json
+CONFIG=/etc/server-bridge/agent.json
+STATE=/etc/server-bridge/installed.txt
 
 usage() {
-	sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
 	exit "${1:-2}"
 }
 
@@ -35,6 +43,7 @@ while [ $# -gt 0 ]; do
 	--token) TOKEN="$2"; shift 2 ;;
 	--mode) MODE="$2"; shift 2 ;;
 	--binary) BINARY="$2"; shift 2 ;;
+	--uninstall) UNINSTALL=1; shift ;;
 	--dry-run) DRY=1; shift ;;
 	-h | --help) usage 0 ;;
 	*) echo "unknown option: $1" >&2; usage ;;
@@ -55,6 +64,57 @@ run() {
 }
 have() { command -v "$1" >/dev/null 2>&1; }
 
+# state_add records what this installer changes so --uninstall undoes exactly
+# that (packages only when we installed them, files only when we wrote them).
+state_add() {
+	[ "$DRY" = 0 ] || return 0
+	mkdir -p /etc/server-bridge
+	chmod 700 /etc/server-bridge
+	printf '%s\n' "$*" >>"$STATE"
+}
+
+# uninstall removes everything the installer added. Devices stay registered on
+# the server; delete them in the dashboard if no longer wanted.
+uninstall() {
+	log "uninstalling server-bridge"
+	local pkgs="" svcs=" server-bridge-agent.service" line
+	if [ -f "$STATE" ]; then
+		while IFS=' ' read -r line; do
+			set -- $line
+			[ -n "${1:-}" ] || continue
+			case "$1" in
+			pkg) pkgs="$pkgs $2" ;;
+			svc) svcs="$svcs $2" ;;
+			file) run rm -f "$2" ;;
+			esac
+		done <"$STATE"
+	fi
+	# Older installs have units but no state file.
+	[ -f /etc/systemd/system/server-bridge-x11vnc.service ] && svcs="$svcs server-bridge-x11vnc.service"
+	# Pre-rebrand installs.
+	[ -f /etc/systemd/system/rpibridge-agent.service ] && svcs="$svcs rpibridge-agent.service"
+	[ -f /etc/systemd/system/rpibridge-x11vnc.service ] && svcs="$svcs rpibridge-x11vnc.service"
+	run systemctl disable --now $svcs 2>/dev/null || true
+	if [ -n "$pkgs" ]; then
+		log "purging packages installed by this installer:$pkgs"
+		run env DEBIAN_FRONTEND=noninteractive apt-get purge -y $pkgs
+		run env DEBIAN_FRONTEND=noninteractive apt-get autoremove -y --purge
+	fi
+	run rm -f /usr/local/bin/server-bridge
+	run rm -rf /etc/server-bridge
+	# Drop the hosts pin block: the marker line plus the ip line after it.
+	# Covers both the current and the pre-rebrand marker.
+	if grep -qE '^# (server-bridge|rpibridge):' /etc/hosts 2>/dev/null; then
+		if [ "$DRY" = 1 ]; then
+			echo "+ sed -i -E '/^# (server-bridge|rpibridge):/,+1d' /etc/hosts"
+		else
+			sed -i -E '/^# (server-bridge|rpibridge):/,+1d' /etc/hosts
+		fi
+	fi
+	run systemctl daemon-reload
+	log "done. Reboot (or restart your display manager) if the dummy display was in use."
+}
+
 # Go's pure-Go resolver reads /etc/resolv.conf directly and can hit a blocked
 # nameserver even when curl works via systemd-resolved. Pinning the server IP in
 # /etc/hosts makes both enroll and the agent resolve reliably.
@@ -74,12 +134,17 @@ ensure_hosts() {
 	fi
 	log "pinning $host -> $ip in /etc/hosts"
 	if [ "$DRY" = 0 ]; then
-		printf '\n# rpibridge: %s\n%s %s\n' "$host" "$ip" "$host" >>/etc/hosts
+		printf '\n# server-bridge: %s\n%s %s\n' "$host" "$ip" "$host" >>/etc/hosts
 	fi
 }
 
 if [ "$DRY" = 0 ] && [ "$(id -u)" -ne 0 ]; then
 	die "run as root (sudo $0 ...)"
+fi
+
+if [ "$UNINSTALL" = 1 ]; then
+	uninstall
+	exit 0
 fi
 
 if [ ! -f "$CONFIG" ] && { [ -z "$SERVER" ] || [ -z "$TOKEN" ]; }; then
@@ -91,7 +156,7 @@ fi
 if [ -z "$RELEASE_BASE" ] && [ -n "$SERVER" ]; then
 	RELEASE_BASE="${SERVER%/}/download"
 elif [ -z "$RELEASE_BASE" ]; then
-	RELEASE_BASE="https://github.com/xcvbn13/raspberrypi-bridge/releases/latest/download"
+	RELEASE_BASE="https://github.com/xcvbn13/server-bridge/releases/latest/download"
 fi
 
 ensure_hosts
@@ -118,6 +183,7 @@ log "mode: $MODE (wayland=$comp x11=$x11)"
 
 if [ "$MODE" = none ]; then
 	warn "no running desktop found — skipping VNC setup."
+	warn "Headless X11 box without a monitor? Re-run with: --mode dummy"
 	warn "To share the screen, boot to Desktop (raspi-config → System Options → Boot → Desktop Autologin),"
 	warn "reboot, then re-run this installer. The agent will still be installed."
 fi
@@ -133,20 +199,20 @@ esac
 SRC=""
 if [ -n "$BINARY" ]; then
 	SRC="$BINARY"
-elif [ -x ./rpibridge ]; then
-	SRC=./rpibridge
-elif [ -x "$(dirname "$0")/rpibridge" ]; then
-	SRC="$(dirname "$0")/rpibridge"
+elif [ -x ./server-bridge ]; then
+	SRC=./server-bridge
+elif [ -x "$(dirname "$0")/server-bridge" ]; then
+	SRC="$(dirname "$0")/server-bridge"
 else
 	SRC="$(mktemp)"
-	log "downloading rpibridge ($ARCH)"
-	run curl -fsSL "$RELEASE_BASE/rpibridge-linux-$ARCH" -o "$SRC"
+	log "downloading server-bridge ($ARCH)"
+	run curl -fsSL "$RELEASE_BASE/server-bridge-linux-$ARCH" -o "$SRC"
 fi
 [ "$DRY" = 1 ] || [ -f "$SRC" ] || die "binary not found: $SRC"
-log "installing rpibridge to /usr/local/bin"
+log "installing server-bridge to /usr/local/bin"
 # `install` fails when source and destination are the same file (previous run
 # already put the binary there).
-[ "$SRC" -ef /usr/local/bin/rpibridge ] || run install -m 0755 "$SRC" /usr/local/bin/rpibridge
+[ "$SRC" -ef /usr/local/bin/server-bridge ] || run install -m 0755 "$SRC" /usr/local/bin/server-bridge
 
 # --- VNC server -------------------------------------------------------------
 APT_DONE=0
@@ -179,25 +245,26 @@ setup_wayland() {
 	if have raspi-config; then
 		run raspi-config nonint do_vnc 0 || warn "raspi-config do_vnc failed; continuing"
 	fi
-	have wayvnc || apt_get wayvnc
+	have wayvnc || { apt_get wayvnc; state_add "pkg wayvnc"; }
 	run install -d -m 0755 /etc/wayvnc
 	# loopback only; the agent authenticates the tunnel, so no VNC auth.
 	set_key /etc/wayvnc/config address 127.0.0.1
 	set_key /etc/wayvnc/config port 5900
 	set_key /etc/wayvnc/config enable_auth false
 	run systemctl enable wayvnc.service
+	state_add "svc wayvnc.service"
 	run systemctl restart wayvnc.service
 }
 
 setup_x11() {
 	log "installing x11vnc on 127.0.0.1:5900"
-	apt_get x11vnc
+	have x11vnc || { apt_get x11vnc; state_add "pkg x11vnc"; }
 	if [ "$DRY" = 1 ]; then
-		echo "+ write /etc/systemd/system/rpibridge-x11vnc.service"
+		echo "+ write /etc/systemd/system/server-bridge-x11vnc.service"
 	else
-		cat >/etc/systemd/system/rpibridge-x11vnc.service <<'UNIT'
+		cat >/etc/systemd/system/server-bridge-x11vnc.service <<'UNIT'
 [Unit]
-Description=RaspBerryPi-Bridge x11vnc
+Description=Server Bridge x11vnc
 After=graphical.target
 
 [Service]
@@ -209,26 +276,90 @@ RestartSec=3
 WantedBy=multi-user.target
 UNIT
 	fi
+	state_add "file /etc/systemd/system/server-bridge-x11vnc.service"
 	run systemctl daemon-reload
-	run systemctl enable --now rpibridge-x11vnc.service
+	run systemctl enable --now server-bridge-x11vnc.service
+	state_add "svc server-bridge-x11vnc.service"
+}
+
+# setup_dummy gives a headless X11 box a virtual 1920x1080 monitor so x11vnc has
+# a real session to share — no dummy HDMI plug needed. Requires a desktop and
+# lightdm (Mint's default DM); the config applies after a DM restart/reboot.
+setup_dummy() {
+	log "setting up a virtual 1920x1080 display (xorg-video-dummy)"
+	have Xorg || warn "Xorg not found — install a desktop first (e.g. cinnamon-core + lightdm)"
+	if ! dpkg -s xserver-xorg-video-dummy >/dev/null 2>&1; then
+		apt_get xserver-xorg-video-dummy
+		state_add "pkg xserver-xorg-video-dummy"
+	fi
+	run install -d -m 0755 /etc/X11/xorg.conf.d
+	if [ "$DRY" = 1 ]; then
+		echo "+ write /etc/X11/xorg.conf.d/10-server-bridge-dummy.conf"
+	else
+		cat >/etc/X11/xorg.conf.d/10-server-bridge-dummy.conf <<'XORG'
+Section "Device"
+    Identifier "server-bridge-dummy"
+    Driver "dummy"
+    VideoRam 256000
+EndSection
+
+Section "Monitor"
+    Identifier "server-bridge-mon"
+    HorizSync 30-70
+    VertRefresh 50-75
+EndSection
+
+Section "Screen"
+    Identifier "server-bridge-scr"
+    Device "server-bridge-dummy"
+    Monitor "server-bridge-mon"
+    DefaultDepth 24
+    SubSection "Display"
+        Depth 24
+        Modes "1920x1080"
+        Virtual 1920x1080
+    EndSubSection
+EndSection
+XORG
+	fi
+	state_add "file /etc/X11/xorg.conf.d/10-server-bridge-dummy.conf"
+	if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] && have lightdm; then
+		run install -d -m 0755 /etc/lightdm/lightdm.conf.d
+		if [ "$DRY" = 1 ]; then
+			echo "+ write /etc/lightdm/lightdm.conf.d/50-server-bridge-autologin.conf"
+		else
+			cat >/etc/lightdm/lightdm.conf.d/50-server-bridge-autologin.conf <<'LIGHTDM'
+[Seat:*]
+autologin-user=SUDO_USER_NAME
+autologin-user-timeout=0
+LIGHTDM
+			sed -i "s/SUDO_USER_NAME/$SUDO_USER/" /etc/lightdm/lightdm.conf.d/50-server-bridge-autologin.conf
+		fi
+		state_add "file /etc/lightdm/lightdm.conf.d/50-server-bridge-autologin.conf"
+	else
+		warn "no lightdm or no sudo user — configure display autologin yourself"
+	fi
+	warn "the dummy output replaces a real monitor; unplug-friendly but reboot (or: systemctl restart lightdm) to activate it"
+	setup_x11
 }
 
 case "$MODE" in
 wayland) setup_wayland ;;
 x11) setup_x11 ;;
+dummy) setup_dummy ;;
 none) ;;
 esac
 
 # --- enroll + agent service -------------------------------------------------
 if [ -n "$SERVER" ] && [ -n "$TOKEN" ]; then
 	log "enrolling this device"
-	run install -d -m 0700 /etc/rpibridge
+	run install -d -m 0700 /etc/server-bridge
 	if [ "$DRY" = 1 ]; then
-		run /usr/local/bin/rpibridge agent --server "$SERVER" --token "$TOKEN" --config "$CONFIG"
+		run /usr/local/bin/server-bridge agent --server "$SERVER" --token "$TOKEN" --config "$CONFIG"
 	else
 		ok=0
 		for i in 1 2 3; do
-			if /usr/local/bin/rpibridge agent --server "$SERVER" --token "$TOKEN" --config "$CONFIG"; then
+			if /usr/local/bin/server-bridge agent --server "$SERVER" --token "$TOKEN" --config "$CONFIG"; then
 				ok=1
 				break
 			fi
@@ -242,22 +373,22 @@ else
 fi
 
 if [ "$DRY" = 1 ]; then
-	echo "+ write /etc/systemd/system/rpibridge-agent.service"
+	echo "+ write /etc/systemd/system/server-bridge-agent.service"
 else
 	# The unit (not just the enroll config) carries the terminal user so
 	# re-running the installer fixes devices enrolled before this existed.
 	terminal_user="${SUDO_USER:-}"
 	[ "$terminal_user" = root ] && terminal_user=""
-	exec_args="--config /etc/rpibridge/agent.json"
+	exec_args="--config /etc/server-bridge/agent.json"
 	[ -n "$terminal_user" ] && exec_args="$exec_args --shell-user $terminal_user"
-	cat >/etc/systemd/system/rpibridge-agent.service <<UNIT
+	cat >/etc/systemd/system/server-bridge-agent.service <<UNIT
 [Unit]
-Description=RaspBerryPi-Bridge agent
+Description=Server Bridge agent
 After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=/usr/local/bin/rpibridge agent $exec_args
+ExecStart=/usr/local/bin/server-bridge agent $exec_args
 Restart=always
 RestartSec=3
 
@@ -265,15 +396,19 @@ RestartSec=3
 WantedBy=multi-user.target
 UNIT
 fi
+state_add "file /etc/systemd/system/server-bridge-agent.service"
+# Pre-rebrand installs: stop the old unit so two agents never run at once.
+run systemctl disable --now rpibridge-agent.service 2>/dev/null || true
 run systemctl daemon-reload
-run systemctl enable rpibridge-agent.service
-run systemctl restart rpibridge-agent.service
+run systemctl enable server-bridge-agent.service
+state_add "svc server-bridge-agent.service"
+run systemctl restart server-bridge-agent.service
 
 if [ "$DRY" = 0 ] && [ "$MODE" != none ]; then
 	if ss -tln 2>/dev/null | grep -q '127.0.0.1:5900'; then
 		log "VNC listening on 127.0.0.1:5900"
 	else
-		warn "VNC not listening yet; check: systemctl status wayvnc (or rpibridge-x11vnc)"
+		warn "VNC not listening yet; check: systemctl status wayvnc (or server-bridge-x11vnc)"
 	fi
 fi
 

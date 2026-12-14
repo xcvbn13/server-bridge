@@ -115,7 +115,7 @@ export default function Devices({ user, onLogout }: { user: User; onLogout: () =
   const installCmd = token
     ? `curl -fsSL ${location.origin}/install.sh | sudo bash -s -- --server ${location.origin} --token ${token}`
     : ''
-  const manualCmd = token ? `sudo rpibridge agent --server ${location.origin} --token ${token}` : ''
+  const manualCmd = token ? `sudo server-bridge agent --server ${location.origin} --token ${token}` : ''
 
   return (
     <Layout user={user} onLogout={onLogout}>

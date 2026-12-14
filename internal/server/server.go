@@ -27,7 +27,7 @@ type Config struct {
 func loadConfig() Config {
 	return Config{
 		Addr:              env("ADDR", ":8080"),
-		DatabaseURL:       env("DATABASE_URL", "postgres://rpibridge:rpibridge@localhost:5432/rpibridge?sslmode=disable"),
+		DatabaseURL:       env("DATABASE_URL", "postgres://server-bridge:server-bridge@localhost:5432/server-bridge?sslmode=disable"),
 		WebDir:            env("WEB_DIR", "web/dist"),
 		SecureCookies:     envBool("SECURE_COOKIES", true),
 		AllowRegistration: envBool("ALLOW_REGISTRATION", false),
@@ -60,7 +60,7 @@ func Run() {
 	mux := http.NewServeMux()
 	s.routes(mux)
 
-	log.Printf("RaspBerryPi-Bridge server on %s (web=%s)", cfg.Addr, cfg.WebDir)
+	log.Printf("Server Bridge server on %s (web=%s)", cfg.Addr, cfg.WebDir)
 	if err := http.ListenAndServe(cfg.Addr, s.withUser(mux)); err != nil {
 		log.Fatal(err)
 	}
@@ -339,7 +339,7 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 		name = body.Hostname
 	}
 	if name == "" {
-		name = "raspberry pi"
+		name = "server"
 	}
 	secret := randHex(32)
 	id, err := s.store.EnrollDevice(r.Context(), sha256Hex(body.Token), name, body.Hostname, body.OS, sha256Hex(secret))

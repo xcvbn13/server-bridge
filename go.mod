@@ -1,4 +1,4 @@
-module github.com/xcvbn13/raspberrypi-bridge
+module github.com/xcvbn13/server-bridge
 
 go 1.26.0
 

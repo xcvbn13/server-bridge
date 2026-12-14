@@ -8,7 +8,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/xcvbn13/raspberrypi-bridge/internal/proto"
+	"github.com/xcvbn13/server-bridge/internal/proto"
 )
 
 // Metrics are sampled only when the dashboard asks for them, so an idle device

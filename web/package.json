@@ -1,5 +1,5 @@
 {
-  "name": "raspberrypi-bridge-web",
+  "name": "server-bridge-web",
   "private": true,
   "type": "module",
   "scripts": {

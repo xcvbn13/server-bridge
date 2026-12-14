@@ -1,4 +1,4 @@
--- RaspBerryPi-Bridge schema. Idempotent; run on every server start.
+-- Server Bridge schema. Idempotent; run on every server start.
 create extension if not exists pgcrypto;
 
 create table if not exists users (

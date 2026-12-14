@@ -2,13 +2,13 @@ services:
   db:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: rpibridge
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rpibridge}
-      POSTGRES_DB: rpibridge
+      POSTGRES_USER: server-bridge
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-server-bridge}
+      POSTGRES_DB: server-bridge
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U rpibridge"]
+      test: ["CMD-SHELL", "pg_isready -U server-bridge"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -19,7 +19,7 @@ services:
       context: ..
       dockerfile: deploy/server.Dockerfile
     environment:
-      DATABASE_URL: postgres://rpibridge:${POSTGRES_PASSWORD:-rpibridge}@db:5432/rpibridge?sslmode=disable
+      DATABASE_URL: postgres://server-bridge:${POSTGRES_PASSWORD:-server-bridge}@db:5432/server-bridge?sslmode=disable
       SECURE_COOKIES: "true"
       ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-false}
       ADMIN_USERNAME: ${ADMIN_USERNAME:-}

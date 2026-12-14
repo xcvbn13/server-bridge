@@ -27,7 +27,7 @@ Status: **v0.1 core complete** — the whole flow works end to end.
 5. **Multi-user on device** — map server users to Pi users (per-user shell), or
    per-user `authorized_keys`. Today a group shares the agent's PTY shell.
 6. **Release pipeline** — tag `v*` → GitHub release with
-   `rpibridge-linux-{amd64,arm64,armv7}` (workflow present), checksums.
+   `server-bridge-linux-{amd64,arm64,armv7}` (workflow present), checksums.
 7. **Packaging** — systemd sandboxing for the agent, optional `.deb`.
 8. **Tests in CI** — `go test ./...`, `web build`, `install.sh --dry-run`.
 
@@ -41,10 +41,10 @@ Status: **v0.1 core complete** — the whole flow works end to end.
 
 | Area | Choice |
 |---|---|
-| Language | Go, single binary `rpibridge` with `server`/`agent` subcommands |
+| Language | Go, single binary `server-bridge` with `server`/`agent` subcommands |
 | Web | React + Vite + TypeScript |
 | Server DB | Postgres |
-| Agent storage | JSON config `/etc/rpibridge/agent.json` (0600) |
+| Agent storage | JSON config `/etc/server-bridge/agent.json` (0600) |
 | Transport | one outbound WSS + yamux multiplex |
 | Desktop | noVNC ↔ `wayvnc` (Wayland) / `x11vnc` (X11), loopback only |
 | Terminal | agent-side PTY shell, not sshd |
