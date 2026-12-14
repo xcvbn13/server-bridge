@@ -274,10 +274,10 @@ set -eu
 for _ in $(seq 1 30); do
     xorg_args=$(ps -eo args= | grep -E '/Xorg([[:space:]]|$)' | head -n 1 || true)
     if [ -n "$xorg_args" ]; then
-        auth=$(printf '%s\\n' "$xorg_args" | awk '{for (i=1; i<=NF; i++) if ($i == "-auth") print $(i+1)}')
-        display=$(printf '%s\\n' "$xorg_args" | awk '{for (i=1; i<=NF; i++) if ($i == "-display") print $(i+1)}')
+        auth=$(printf '%s\n' "$xorg_args" | awk '{for (i=1; i<=NF; i++) if ($i == "-auth") print $(i+1)}')
+        display=$(printf '%s\n' "$xorg_args" | awk '{for (i=1; i<=NF; i++) if ($i == "-display") print $(i+1)}')
         if [ -z "$display" ]; then
-            socket=$(find /tmp/.X11-unix -maxdepth 1 -type s -name 'X[0-9]*' -printf '%f\\n' 2>/dev/null | sort -V | tail -n 1 || true)
+            socket=$(find /tmp/.X11-unix -maxdepth 1 -type s -name 'X[0-9]*' -printf '%f\n' 2>/dev/null | sort -V | tail -n 1 || true)
             [ -n "$socket" ] && display=":${socket#X}"
         fi
         if [ -n "$display" ]; then
@@ -288,7 +288,7 @@ for _ in $(seq 1 30); do
     fi
     sleep 1
 done
-printf '%s\\n' "Xorg display/auth not found" >&2
+printf '%s\n' "Xorg display/auth not found" >&2
 exit 1
 WRAPPER
 		chmod 0755 "$wrapper"
