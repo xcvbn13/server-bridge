@@ -12,7 +12,9 @@
 # Options:
 #   --server URL      dashboard URL
 #   --token TOKEN     join token from the dashboard
-#   --mode MODE       auto (default) | wayland | x11 | dummy | none
+#   --mode MODE       auto (default) | hybrid | wayland | x11 | dummy | none
+#                     hybrid: detect a supported Wayland session or Xorg at
+#                     service start; Wayland wins when both are available
 #                     dummy: headless X11 box without a monitor — installs
 #                     xserver-xorg-video-dummy, a 1920x1080 virtual display and
 #                     lightdm autologin (needs a desktop installed)
@@ -90,6 +92,7 @@ uninstall() {
 		done <"$STATE"
 	fi
 	# Older installs have units but no state file.
+	[ -f /etc/systemd/system/server-bridge-vnc.service ] && svcs="$svcs server-bridge-vnc.service"
 	[ -f /etc/systemd/system/server-bridge-x11vnc.service ] && svcs="$svcs server-bridge-x11vnc.service"
 	# Pre-rebrand installs.
 	[ -f /etc/systemd/system/rpibridge-agent.service ] && svcs="$svcs rpibridge-agent.service"
@@ -240,6 +243,8 @@ set_key() {
 
 setup_wayland() {
 	log "configuring wayvnc on 127.0.0.1:5900"
+	# Only one server may own port 5900 when switching between install modes.
+	run systemctl disable --now server-bridge-vnc.service server-bridge-x11vnc.service 2>/dev/null || true
 	# RealVNC would fight wayvnc for 5900; make sure it is off.
 	run systemctl disable --now vncserver-x11-serviced.service 2>/dev/null || true
 	if have raspi-config; then
@@ -258,6 +263,7 @@ setup_wayland() {
 
 setup_x11() {
 	log "installing x11vnc on 127.0.0.1:5900"
+	run systemctl disable --now server-bridge-vnc.service wayvnc.service 2>/dev/null || true
 	have x11vnc || { apt_get x11vnc; state_add "pkg x11vnc"; }
 	local wrapper=/usr/local/libexec/server-bridge-x11vnc
 	if [ "$DRY" = 1 ]; then
@@ -318,8 +324,104 @@ UNIT
 	state_add "file $wrapper"
 	state_add "file /etc/systemd/system/server-bridge-x11vnc.service"
 	run systemctl daemon-reload
-	run systemctl enable --now server-bridge-x11vnc.service
+	run systemctl enable server-bridge-x11vnc.service
+	run systemctl restart server-bridge-x11vnc.service
 	state_add "svc server-bridge-x11vnc.service"
+}
+
+# setup_hybrid resolves the active graphical backend every time the service
+# starts. Only one VNC server runs, so Wayland and X11 never fight over :5900.
+setup_hybrid() {
+	log "installing hybrid Wayland/X11 remote desktop on 127.0.0.1:5900"
+	run systemctl disable --now wayvnc.service server-bridge-x11vnc.service vncserver-x11-serviced.service 2>/dev/null || true
+	have wayvnc || { apt_get wayvnc; state_add "pkg wayvnc"; }
+	have x11vnc || { apt_get x11vnc; state_add "pkg x11vnc"; }
+	run install -d -m 0755 /etc/wayvnc
+	set_key /etc/wayvnc/config address 127.0.0.1
+	set_key /etc/wayvnc/config port 5900
+	set_key /etc/wayvnc/config enable_auth false
+	state_add "file /etc/wayvnc/config"
+	local wrapper=/usr/local/libexec/server-bridge-vnc
+	if [ "$DRY" = 1 ]; then
+		echo "+ write $wrapper"
+		echo "+ write /etc/systemd/system/server-bridge-vnc.service"
+	else
+		install -d -m 0755 "$(dirname "$wrapper")"
+		cat >"$wrapper" <<'WRAPPER'
+#!/usr/bin/env bash
+set -eu
+
+for _ in $(seq 1 30); do
+    # wayvnc needs wlroots screencopy/virtual-input; GNOME and KDE Wayland
+    # do not expose those protocols. Use their X11 session instead.
+    # ponytail: first supported compositor wins; rank loginctl active sessions
+    # if multi-seat support ever matters.
+    for compositor in labwc wayfire weston; do
+        pid=$(pgrep -x "$compositor" | head -n 1 || true)
+        [ -n "$pid" ] || continue
+        owner=$(ps -o user= -p "$pid" | awk '{print $1}')
+        [ -n "$owner" ] || continue
+        uid=$(id -u "$owner")
+        runtime=/run/user/$uid
+        for socket in "$runtime"/wayland-[0-9]*; do
+            [ -S "$socket" ] || continue
+            exec runuser -u "$owner" -- env \
+                XDG_RUNTIME_DIR="$runtime" \
+                XDG_CONFIG_HOME=/etc \
+                WAYLAND_DISPLAY="${socket##*/}" \
+                /usr/bin/wayvnc
+        done
+    done
+
+    # Rootless Xorg rejects MIT-SHM from a different UID, so run x11vnc as
+    # the Xorg owner and use that server's actual auth file and display.
+    xorg_args=$(ps -eo args= | grep -E '/Xorg([[:space:]]|$)' | head -n 1 || true)
+    if [ -n "$xorg_args" ]; then
+        owner=$(ps -eo user:32,args= | grep -E '/Xorg([[:space:]]|$)' | head -n 1 | awk '{print $1}')
+        [ -n "$owner" ] || continue
+        auth=$(printf '%s\n' "$xorg_args" | awk '{for (i=1; i<=NF; i++) if ($i == "-auth") print $(i+1)}')
+        display=$(printf '%s\n' "$xorg_args" | awk '{for (i=1; i<=NF; i++) if ($i == "-display") print $(i+1)}')
+        if [ -z "$display" ]; then
+            socket=$(find /tmp/.X11-unix -maxdepth 1 -type s -name 'X[0-9]*' -printf '%f\n' 2>/dev/null | sort -V | tail -n 1 || true)
+            [ -n "$socket" ] && display=":${socket#X}"
+        fi
+        if [ -n "$display" ]; then
+            set -- -display "$display"
+            [ -n "$auth" ] && set -- "$@" -auth "$auth" || set -- "$@" -auth guess
+            if [ "$owner" != root ] && [ -n "$owner" ]; then
+                exec runuser -u "$owner" -- /usr/bin/x11vnc "$@" \
+                    -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0
+            fi
+            exec /usr/bin/x11vnc "$@" -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0
+        fi
+    fi
+    sleep 1
+done
+printf '%s\n' "No supported Wayland session or Xorg display found" >&2
+exit 1
+WRAPPER
+		chmod 0755 "$wrapper"
+		cat >/etc/systemd/system/server-bridge-vnc.service <<'UNIT'
+[Unit]
+Description=Server Bridge hybrid VNC
+After=display-manager.service graphical.target
+Wants=display-manager.service
+
+[Service]
+ExecStart=/usr/local/libexec/server-bridge-vnc
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+	fi
+	state_add "file $wrapper"
+	state_add "file /etc/systemd/system/server-bridge-vnc.service"
+	run systemctl daemon-reload
+	run systemctl enable server-bridge-vnc.service
+	run systemctl restart server-bridge-vnc.service
+	state_add "svc server-bridge-vnc.service"
 }
 
 # setup_dummy gives a headless X11 box a virtual 1920x1080 monitor so x11vnc has
@@ -382,7 +484,24 @@ LIGHTDM
 	setup_x11
 }
 
+WL_COMP=none HAVE_X11=0 DUMMY=0
+for c in labwc wayfire weston; do pgrep -x "$c" >/dev/null 2>&1 && WL_COMP=$c && break; done
+pgrep -x Xorg >/dev/null 2>&1 && HAVE_X11=1
+[ "$MODE" = auto ] && {
+	if [ "$WL_COMP" != none ]; then MODE=wayland
+	elif [ "$HAVE_X11" = 1 ]; then MODE=x11
+	elif [ "$DUMMY" = 1 ]; then MODE=dummy
+	else MODE=none; warn "no desktop detected; installing agent only (use --mode dummy for headless X11)"
+	fi
+}
 case "$MODE" in
+hybrid|wayland|x11|dummy|none) ;;
+*) die "invalid --mode $MODE (use auto, hybrid, wayland, x11, dummy or none)" ;;
+esac
+log "desktop: wayland=$WL_COMP x11=$HAVE_X11 dummy=$DUMMY (mode $MODE)"
+
+case "$MODE" in
+hybrid) setup_hybrid ;;
 wayland) setup_wayland ;;
 x11) setup_x11 ;;
 dummy) setup_dummy ;;
@@ -447,7 +566,7 @@ if [ "$DRY" = 0 ] && [ "$MODE" != none ]; then
 	if ss -tln 2>/dev/null | grep -q '127.0.0.1:5900'; then
 		log "VNC listening on 127.0.0.1:5900"
 	else
-		warn "VNC not listening yet; check: systemctl status wayvnc (or server-bridge-x11vnc)"
+		warn "VNC not listening yet; check: systemctl status server-bridge-vnc (or wayvnc/server-bridge-x11vnc)"
 	fi
 fi
 

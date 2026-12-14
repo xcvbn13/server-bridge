@@ -176,6 +176,14 @@ button.copy { white-space: nowrap; align-self: stretch; }
   font-size: 12.5px;
   line-height: 1.8;
 }
+.install-mode { display: grid; gap: 2px; max-width: 360px; }
+.install-warning {
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.08);
+  border: 1px solid rgba(251, 191, 36, 0.25);
+  border-radius: 9px;
+  padding: 9px 11px;
+}
 .screen { flex: 1; background: #000; min-height: 0; overflow: auto; }
 /* Definite height so noVNC's 100%-height inner screen resolves before the first
    framebuffer; otherwise it autoscales against a zero-height container. */

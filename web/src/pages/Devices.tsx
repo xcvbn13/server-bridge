@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { api, type Device, type Metrics, type User } from '../api'
 import Layout from '../components/Layout'
 import Copy from '../components/Copy'
+import InstallCommand from '../components/InstallCommand'
 
 function ago(ts: string | null) {
   if (!ts) return 'never'
@@ -112,9 +113,6 @@ export default function Devices({ user, onLogout }: { user: User; onLogout: () =
     }
   }
 
-  const installCmd = token
-    ? `curl -fsSL ${location.origin}/install.sh | sudo bash -s -- --server ${location.origin} --token ${token}`
-    : ''
   const manualCmd = token ? `sudo server-bridge agent --server ${location.origin} --token ${token}` : ''
 
   return (
@@ -132,11 +130,8 @@ export default function Devices({ user, onLogout }: { user: User; onLogout: () =
 
       {token && (
         <div className="card token">
-          <p className="muted">Run this on the Pi (expires in 24h):</p>
-          <div className="cmd">
-            <code>{installCmd}</code>
-            <Copy text={installCmd} />
-          </div>
+          <p className="muted">Choose a desktop mode, then run this on the device (expires in 24h):</p>
+          <InstallCommand token={token} />
           <p className="muted">…or enroll manually (restarts the agent; token is single-use):</p>
           <div className="cmd">
             <code>{manualCmd}</code>

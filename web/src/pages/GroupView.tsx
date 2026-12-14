@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import { api, type Device, type GroupDetail } from '../api'
 import Layout from '../components/Layout'
 import type { User } from '../api'
-import Copy from '../components/Copy'
+import InstallCommand from '../components/InstallCommand'
 
 export default function GroupView({ user, onLogout }: { user: User; onLogout: () => void }) {
   const { id } = useParams()
@@ -133,13 +133,8 @@ export default function GroupView({ user, onLogout }: { user: User; onLogout: ()
 
       {token && (
         <div className="card token">
-          <p className="muted">Enroll a device into this group (expires in 24h):</p>
-          <div className="cmd">
-            <code>{`curl -fsSL ${location.origin}/install.sh | sudo bash -s -- --server ${location.origin} --token ${token}`}</code>
-            <Copy
-              text={`curl -fsSL ${location.origin}/install.sh | sudo bash -s -- --server ${location.origin} --token ${token}`}
-            />
-          </div>
+          <p className="muted">Choose a desktop mode, then run this on the device to enroll it into this group (expires in 24h):</p>
+          <InstallCommand token={token} />
           <button className="ghost" onClick={() => setToken('')}>Dismiss</button>
         </div>
       )}

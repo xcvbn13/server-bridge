@@ -87,12 +87,13 @@ What it does, per detected desktop:
 
 | Desktop | VNC setup |
 |---|---|
-| Wayland (`labwc`/`wayfire`) | enables `wayvnc`, sets `/etc/wayvnc/config` to `address=127.0.0.1`, `enable_auth=false`, restarts `wayvnc.service` |
-| X11 (`Xorg`) | installs `x11vnc`, systemd unit with `-localhost -rfbport 5900 -nopw` |
+| Wayland (`labwc`/`wayfire`/`weston`) | enables `wayvnc`, sets `/etc/wayvnc/config` to `address=127.0.0.1`, `enable_auth=false`, restarts `wayvnc.service` |
+| X11 (`Xorg`) | installs `x11vnc`, resolves the live display/auth and runs as the Xorg owner |
+| Hybrid | one service selects supported Wayland first, otherwise X11; never runs both VNC servers together |
 | none (Lite/headless) | skips VNC, installs the agent only; warns how to boot to Desktop |
 
 The VNC server always binds `127.0.0.1` only — the agent is the only thing that
-talks to it. Useful flags: `--mode wayland|x11|none` to override detection,
+talks to it. Useful flags: `--mode hybrid|wayland|x11|dummy|none` to override detection,
 `--binary PATH` to install a local build, `--dry-run` to preview.
 
 Re-running is safe: if `/etc/server-bridge/agent.json` exists, omit `--token` to
