@@ -317,7 +317,6 @@ Section "Screen"
     SubSection "Display"
         Depth 24
         Modes "1920x1080"
-        Virtual 1920x1080
     EndSubSection
 EndSection
 XORG
