@@ -13,7 +13,7 @@
 #   --server URL      dashboard URL
 #   --token TOKEN     join token from the dashboard
 #   --mode MODE       auto (default) | hybrid | wayland | x11 | dummy | none
-#                     hybrid: add a 16:9 virtual output beside a physical
+#                     hybrid: force 16:9 on the real GPU with or without a
 #                     monitor; fall back to an isolated virtual desktop if needed
 #                     dummy: headless X11 box without a monitor — installs
 #                     xserver-xorg-video-dummy, a 1920x1080 virtual display and
@@ -374,14 +374,17 @@ XORG
 	state_add "file /etc/X11/xorg.conf.d/10-server-bridge-dummy.conf"
 }
 
-# setup_hybrid adds a 16:9 dummy output to the real Xorg session. If no Xorg is
+# setup_hybrid forces a 16:9 mode on the real GPU output. If no Xorg is
 # available, it starts an isolated 1920x1080 Xvfb desktop instead.
 setup_hybrid() {
 	log "installing monitor/headless hybrid remote desktop on 127.0.0.1:5900"
 	run systemctl disable --now wayvnc.service server-bridge-x11vnc.service vncserver-x11-serviced.service 2>/dev/null || true
 	have x11vnc || { apt_get x11vnc; state_add "pkg x11vnc"; }
-	setup_dummy_output
-	warn "the 16:9 virtual output activates after reboot or a display-manager restart"
+	have xrandr || { apt_get x11-xserver-utils; state_add "pkg x11-xserver-utils"; }
+	# Dummy belongs to --mode dummy only; leaving it enabled makes Xorg ignore
+	# the physical GPU even when a monitor is attached.
+	run rm -f /etc/X11/xorg.conf.d/10-server-bridge-dummy.conf /etc/lightdm/lightdm.conf.d/50-server-bridge-autologin.conf
+	warn "hybrid uses the real GPU; reboot or restart the display manager to clear any old dummy session"
 	have Xvfb || { apt_get xvfb; state_add "pkg xvfb"; }
 	have xauth || { apt_get xauth; state_add "pkg xauth"; }
 	if ! have x-session-manager || ! have dbus-run-session; then
@@ -398,14 +401,52 @@ setup_hybrid() {
 	[ "$DRY" = 1 ] || id "$desktop_user" >/dev/null 2>&1 || die "desktop user not found: $desktop_user"
 	run install -d -m 0700 /etc/server-bridge
 	local wrapper=/usr/local/libexec/server-bridge-vnc
+	local force=/usr/local/libexec/server-bridge-force-display
+	local lightdm_hook=/etc/lightdm/lightdm.conf.d/60-server-bridge-force-display.conf
 	if [ "$DRY" = 1 ]; then
 		echo "+ write /etc/server-bridge/desktop-user ($desktop_user)"
+		echo "+ write $force"
+		if have lightdm; then echo "+ write $lightdm_hook"; fi
 		echo "+ write $wrapper"
 		echo "+ write /etc/systemd/system/server-bridge-vnc.service"
 	else
 		printf '%s\n' "$desktop_user" >/etc/server-bridge/desktop-user
 		chmod 0600 /etc/server-bridge/desktop-user
 		install -d -m 0755 "$(dirname "$wrapper")"
+		cat >"$force" <<'DISPLAY_SCRIPT'
+#!/bin/sh
+query=$(/usr/bin/xrandr --query 2>/dev/null) || exit 0
+output=${SERVER_BRIDGE_OUTPUT:-}
+[ -n "$output" ] || output=$(printf '%s\n' "$query" | awk '/ connected primary/{print $1; exit}')
+[ -n "$output" ] || output=$(printf '%s\n' "$query" | awk '/ connected/ && $1 ~ /^(HDMI|DP|DVI|VGA)/{print $1; exit}')
+[ -n "$output" ] || output=$(printf '%s\n' "$query" | awk '/ connected/{print $1; exit}')
+[ -n "$output" ] || output=$(printf '%s\n' "$query" | awk '/ disconnected/ && $1 ~ /^(HDMI|DP|DVI|VGA)/{print $1; exit}')
+[ -n "$output" ] || exit 0
+
+set_mode() {
+    mode=$1
+    shift
+    /usr/bin/xrandr --newmode "$mode" "$@" 2>/dev/null || true
+    /usr/bin/xrandr --addmode "$output" "$mode" 2>/dev/null || true
+    /usr/bin/xrandr --output "$output" --mode "$mode" --primary
+}
+if set_mode "1920x1080" 173.00 1920 2048 2248 2576 1080 1083 1088 1120 -hsync +vsync; then
+    printf '%s\n' "Forced $output to 1920x1080"
+elif set_mode "1280x720" 74.50 1280 1390 1430 1650 720 725 730 750 +hsync +vsync; then
+    printf '%s\n' "Forced $output to 1280x720"
+else
+    printf '%s\n' "Could not force $output; fully headless boot may require kernel parameter video=$output:1920x1080@60e" >&2
+fi
+exit 0
+DISPLAY_SCRIPT
+		chmod 0755 "$force"
+		if have lightdm; then
+			install -d -m 0755 /etc/lightdm/lightdm.conf.d
+			cat >"$lightdm_hook" <<'LIGHTDM'
+[Seat:*]
+display-setup-script=/usr/local/libexec/server-bridge-force-display
+LIGHTDM
+		fi
 		cat >"$wrapper" <<'WRAPPER'
 #!/usr/bin/env bash
 set -eu
@@ -423,6 +464,11 @@ for _ in $(seq 1 15); do
             [ -n "$socket" ] && display=":${socket#X}"
         fi
         if [ -n "$owner" ] && [ -n "$display" ]; then
+            if [ -n "$auth" ]; then
+                DISPLAY="$display" XAUTHORITY="$auth" /usr/local/libexec/server-bridge-force-display || true
+            else
+                DISPLAY="$display" /usr/local/libexec/server-bridge-force-display || true
+            fi
             set -- -display "$display"
             [ -n "$auth" ] && set -- "$@" -auth "$auth" || set -- "$@" -auth guess
             if [ "$owner" != root ]; then
@@ -482,6 +528,8 @@ WantedBy=multi-user.target
 UNIT
 	fi
 	state_add "file /etc/server-bridge/desktop-user"
+	state_add "file $force"
+	if have lightdm; then state_add "file $lightdm_hook"; fi
 	state_add "file $wrapper"
 	state_add "file /etc/systemd/system/server-bridge-vnc.service"
 	run systemctl daemon-reload

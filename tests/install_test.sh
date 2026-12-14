@@ -20,6 +20,28 @@ if grep -Fq 'Virtual 1920x1080' "$tmp/dummy.conf"; then
     echo "dummy config contains invalid Virtual syntax" >&2
     exit 1
 fi
+sed -n '/^setup_hybrid()/,/^# setup_dummy gives/p' "$root/install.sh" >"$tmp/hybrid-install.sh"
+if grep -Fq 'setup_dummy_output' "$tmp/hybrid-install.sh"; then
+    echo "hybrid must not install the dummy Xorg driver" >&2
+    exit 1
+fi
+grep -Fq 'rm -f /etc/X11/xorg.conf.d/10-server-bridge-dummy.conf' "$tmp/hybrid-install.sh"
+sed -n '/<<.DISPLAY_SCRIPT.$/,/^DISPLAY_SCRIPT$/p' "$tmp/hybrid-install.sh" | sed '1d;$d' >"$tmp/force-display.sh"
+sh -n "$tmp/force-display.sh"
+grep -Fq 'set_mode "1920x1080" 173.00' "$tmp/force-display.sh"
+grep -Fq 'set_mode "1280x720" 74.50' "$tmp/force-display.sh"
+cat >"$tmp/xrandr" <<'MOCK'
+#!/bin/sh
+if [ "${1:-}" = --query ]; then
+    printf '%s\n' 'eDP-1 connected 1366x768+0+0' 'HDMI-A-1 connected primary 1024x768+0+0'
+    exit 0
+fi
+printf '%s\n' "$*" >>"$MOCK_LOG"
+MOCK
+chmod +x "$tmp/xrandr"
+sed "s|/usr/bin/xrandr|$tmp/xrandr|g" "$tmp/force-display.sh" >"$tmp/force-display-test.sh"
+MOCK_LOG="$tmp/xrandr.log" sh "$tmp/force-display-test.sh"
+grep -Fqx -- '--output HDMI-A-1 --mode 1920x1080 --primary' "$tmp/xrandr.log"
 if grep -Fq '/usr/bin/wayvnc' "$tmp/hybrid.sh"; then
     echo "hybrid still contains the old Wayland backend selector" >&2
     exit 1
