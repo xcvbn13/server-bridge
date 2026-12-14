@@ -283,6 +283,14 @@ for _ in $(seq 1 30); do
         if [ -n "$display" ]; then
             set -- -display "$display"
             [ -n "$auth" ] && set -- "$@" -auth "$auth" || set -- "$@" -auth guess
+            # Modern GDM/lightdm runs Xorg rootless and rejects MIT-SHM from a
+            # different UID. Resolve the session owner live instead of baking
+            # SUDO_USER into the unit, which breaks after another user logs in.
+            owner=$(ps -eo user:32,args= | grep -E '/Xorg([[:space:]]|$)' | head -n 1 | awk '{print $1}' || true)
+            if [ "$(id -u)" = 0 ] && [ "$owner" != root ] && [ -n "$owner" ]; then
+                exec runuser -u "$owner" -- /usr/bin/x11vnc "$@" \
+                    -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0
+            fi
             exec /usr/bin/x11vnc "$@" -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0
         fi
     fi
