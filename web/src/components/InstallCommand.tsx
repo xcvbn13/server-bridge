@@ -7,8 +7,8 @@ const modes = {
     warning: 'Detects the desktop only during installation. If no supported desktop is found, only the agent is installed; later session changes require reinstalling with another mode.',
   },
   hybrid: {
-    label: 'Hybrid (Wayland + X11)',
-    warning: 'Installs both VNC backends and runs only one. Supported Wayland is preferred, with X11 as fallback. GNOME/KDE Wayland still requires an X11 session.',
+    label: 'Hybrid (monitor + headless)',
+    warning: 'Requires an installed X11 desktop. Uses the active session when available; otherwise starts an isolated 1920×1080 virtual desktop as the installing user. Selection reruns at boot or service restart. The fallback is a separate session, so applications from another session do not move into it.',
   },
   wayland: {
     label: 'Wayland only',
@@ -16,7 +16,7 @@ const modes = {
   },
   x11: {
     label: 'X11 only',
-    warning: 'Shares the active Xorg session and ignores Wayland. The session must remain logged in; switching to Wayland requires reinstalling with hybrid or Wayland mode.',
+    warning: 'Shares the active Xorg session and ignores Wayland. The session must remain logged in; switching to Wayland requires reinstalling with Wayland mode.',
   },
   dummy: {
     label: 'Dummy X11 (headless)',

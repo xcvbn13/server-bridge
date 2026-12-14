@@ -13,8 +13,8 @@
 #   --server URL      dashboard URL
 #   --token TOKEN     join token from the dashboard
 #   --mode MODE       auto (default) | hybrid | wayland | x11 | dummy | none
-#                     hybrid: detect a supported Wayland session or Xorg at
-#                     service start; Wayland wins when both are available
+#                     hybrid: use an active X11 session, or start an isolated
+#                     1920x1080 virtual desktop when no monitor/session exists
 #                     dummy: headless X11 box without a monitor — installs
 #                     xserver-xorg-video-dummy, a 1920x1080 virtual display and
 #                     lightdm autologin (needs a desktop installed)
@@ -181,6 +181,10 @@ if [ "$MODE" = auto ]; then
 		MODE=none
 	fi
 fi
+case "$MODE" in
+hybrid|wayland|x11|dummy|none) ;;
+*) die "invalid --mode $MODE (use auto, hybrid, wayland, x11, dummy or none)" ;;
+esac
 
 log "mode: $MODE (wayland=$comp x11=$x11)"
 
@@ -329,66 +333,62 @@ UNIT
 	state_add "svc server-bridge-x11vnc.service"
 }
 
-# setup_hybrid resolves the active graphical backend every time the service
-# starts. Only one VNC server runs, so Wayland and X11 never fight over :5900.
+# setup_hybrid shares a real Xorg session when one exists. Otherwise it starts
+# an isolated 1920x1080 Xvfb desktop, without changing the physical Xorg config.
 setup_hybrid() {
-	log "installing hybrid Wayland/X11 remote desktop on 127.0.0.1:5900"
+	log "installing monitor/headless hybrid remote desktop on 127.0.0.1:5900"
 	run systemctl disable --now wayvnc.service server-bridge-x11vnc.service vncserver-x11-serviced.service 2>/dev/null || true
-	have wayvnc || { apt_get wayvnc; state_add "pkg wayvnc"; }
 	have x11vnc || { apt_get x11vnc; state_add "pkg x11vnc"; }
-	run install -d -m 0755 /etc/wayvnc
-	set_key /etc/wayvnc/config address 127.0.0.1
-	set_key /etc/wayvnc/config port 5900
-	set_key /etc/wayvnc/config enable_auth false
-	state_add "file /etc/wayvnc/config"
+	have Xvfb || { apt_get xvfb; state_add "pkg xvfb"; }
+	have xauth || { apt_get xauth; state_add "pkg xauth"; }
+	if ! have x-session-manager || ! have dbus-run-session; then
+		[ "$DRY" = 1 ] || die "hybrid needs an X11 desktop session (x-session-manager and dbus-run-session)"
+		warn "hybrid needs x-session-manager and dbus-run-session on the target"
+	fi
+	desktop_user="${SUDO_USER:-}"
+	if { [ -z "$desktop_user" ] || [ "$desktop_user" = root ]; } && [ -f /etc/server-bridge/desktop-user ]; then
+		desktop_user=$(cat /etc/server-bridge/desktop-user)
+	fi
+	case "$desktop_user" in
+	''|root|*[!a-zA-Z0-9_.-]*) die "hybrid needs the non-root desktop user; run the installer with sudo from that account" ;;
+	esac
+	[ "$DRY" = 1 ] || id "$desktop_user" >/dev/null 2>&1 || die "desktop user not found: $desktop_user"
+	# A previous dummy install forces the dummy driver globally. Remove only our
+	# files so a physical monitor can work again after the next DM restart/reboot.
+	if [ -f /etc/X11/xorg.conf.d/10-server-bridge-dummy.conf ]; then
+		run rm -f /etc/X11/xorg.conf.d/10-server-bridge-dummy.conf /etc/lightdm/lightdm.conf.d/50-server-bridge-autologin.conf
+		warn "removed old dummy Xorg config; reboot or restart the display manager to restore physical output"
+	fi
+	run install -d -m 0700 /etc/server-bridge
 	local wrapper=/usr/local/libexec/server-bridge-vnc
 	if [ "$DRY" = 1 ]; then
+		echo "+ write /etc/server-bridge/desktop-user ($desktop_user)"
 		echo "+ write $wrapper"
 		echo "+ write /etc/systemd/system/server-bridge-vnc.service"
 	else
+		printf '%s\n' "$desktop_user" >/etc/server-bridge/desktop-user
+		chmod 0600 /etc/server-bridge/desktop-user
 		install -d -m 0755 "$(dirname "$wrapper")"
 		cat >"$wrapper" <<'WRAPPER'
 #!/usr/bin/env bash
 set -eu
 
-for _ in $(seq 1 30); do
-    # wayvnc needs wlroots screencopy/virtual-input; GNOME and KDE Wayland
-    # do not expose those protocols. Use their X11 session instead.
-    # ponytail: first supported compositor wins; rank loginctl active sessions
-    # if multi-seat support ever matters.
-    for compositor in labwc wayfire weston; do
-        pid=$(pgrep -x "$compositor" | head -n 1 || true)
-        [ -n "$pid" ] || continue
-        owner=$(ps -o user= -p "$pid" | awk '{print $1}')
-        [ -n "$owner" ] || continue
-        uid=$(id -u "$owner")
-        runtime=/run/user/$uid
-        for socket in "$runtime"/wayland-[0-9]*; do
-            [ -S "$socket" ] || continue
-            exec runuser -u "$owner" -- env \
-                XDG_RUNTIME_DIR="$runtime" \
-                XDG_CONFIG_HOME=/etc \
-                WAYLAND_DISPLAY="${socket##*/}" \
-                /usr/bin/wayvnc
-        done
-    done
-
-    # Rootless Xorg rejects MIT-SHM from a different UID, so run x11vnc as
-    # the Xorg owner and use that server's actual auth file and display.
+# Prefer a real Xorg session. This also covers a monitor disconnected after
+# boot: Xorg keeps its framebuffer and x11vnc can continue sharing it.
+for _ in $(seq 1 15); do
     xorg_args=$(ps -eo args= | grep -E '/Xorg([[:space:]]|$)' | head -n 1 || true)
     if [ -n "$xorg_args" ]; then
         owner=$(ps -eo user:32,args= | grep -E '/Xorg([[:space:]]|$)' | head -n 1 | awk '{print $1}')
-        [ -n "$owner" ] || continue
         auth=$(printf '%s\n' "$xorg_args" | awk '{for (i=1; i<=NF; i++) if ($i == "-auth") print $(i+1)}')
         display=$(printf '%s\n' "$xorg_args" | awk '{for (i=1; i<=NF; i++) if ($i == "-display") print $(i+1)}')
         if [ -z "$display" ]; then
             socket=$(find /tmp/.X11-unix -maxdepth 1 -type s -name 'X[0-9]*' -printf '%f\n' 2>/dev/null | sort -V | tail -n 1 || true)
             [ -n "$socket" ] && display=":${socket#X}"
         fi
-        if [ -n "$display" ]; then
+        if [ -n "$owner" ] && [ -n "$display" ]; then
             set -- -display "$display"
             [ -n "$auth" ] && set -- "$@" -auth "$auth" || set -- "$@" -auth guess
-            if [ "$owner" != root ] && [ -n "$owner" ]; then
+            if [ "$owner" != root ]; then
                 exec runuser -u "$owner" -- /usr/bin/x11vnc "$@" \
                     -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0
             fi
@@ -397,13 +397,41 @@ for _ in $(seq 1 30); do
     fi
     sleep 1
 done
-printf '%s\n' "No supported Wayland session or Xorg display found" >&2
-exit 1
+
+owner=$(cat /etc/server-bridge/desktop-user)
+uid=$(id -u "$owner")
+gid=$(id -g "$owner")
+home=$(getent passwd "$owner" | cut -d: -f6)
+runtime=/run/user/$uid
+work=$runtime/server-bridge
+auth=$work/Xauthority
+install -d -m 0700 -o "$uid" -g "$gid" "$runtime" "$work"
+rm -f "$auth"
+install -m 0600 -o "$uid" -g "$gid" /dev/null "$auth"
+runuser -u "$owner" -- env XAUTHORITY="$auth" /usr/bin/xauth add :99 MIT-MAGIC-COOKIE-1 "$(mcookie)"
+
+# The service cgroup cleans up Xvfb and the desktop session before a restart.
+# ponytail: fixed :99; use Xvfb -displayfd if conflicts with another X server occur.
+runuser -u "$owner" -- env HOME="$home" USER="$owner" LOGNAME="$owner" \
+    XDG_RUNTIME_DIR="$runtime" XAUTHORITY="$auth" DISPLAY=:99 \
+    /usr/bin/Xvfb :99 -screen 0 1920x1080x24 -nolisten tcp -auth "$auth" &
+for _ in $(seq 1 15); do
+    [ -S /tmp/.X11-unix/X99 ] && break
+    sleep 1
+done
+[ -S /tmp/.X11-unix/X99 ] || { printf '%s\n' "Xvfb did not create display :99" >&2; exit 1; }
+runuser -u "$owner" -- env HOME="$home" USER="$owner" LOGNAME="$owner" \
+    XDG_RUNTIME_DIR="$runtime" XAUTHORITY="$auth" DISPLAY=:99 \
+    /usr/bin/dbus-run-session -- /usr/bin/x-session-manager &
+exec runuser -u "$owner" -- env HOME="$home" USER="$owner" LOGNAME="$owner" \
+    XDG_RUNTIME_DIR="$runtime" XAUTHORITY="$auth" DISPLAY=:99 \
+    /usr/bin/x11vnc -display :99 -auth "$auth" \
+    -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0
 WRAPPER
 		chmod 0755 "$wrapper"
 		cat >/etc/systemd/system/server-bridge-vnc.service <<'UNIT'
 [Unit]
-Description=Server Bridge hybrid VNC
+Description=Server Bridge monitor/headless hybrid VNC
 After=display-manager.service graphical.target
 Wants=display-manager.service
 
@@ -416,6 +444,7 @@ RestartSec=3
 WantedBy=multi-user.target
 UNIT
 	fi
+	state_add "file /etc/server-bridge/desktop-user"
 	state_add "file $wrapper"
 	state_add "file /etc/systemd/system/server-bridge-vnc.service"
 	run systemctl daemon-reload
@@ -483,22 +512,6 @@ LIGHTDM
 	warn "the dummy output replaces a real monitor; unplug-friendly but reboot (or: systemctl restart lightdm) to activate it"
 	setup_x11
 }
-
-WL_COMP=none HAVE_X11=0 DUMMY=0
-for c in labwc wayfire weston; do pgrep -x "$c" >/dev/null 2>&1 && WL_COMP=$c && break; done
-pgrep -x Xorg >/dev/null 2>&1 && HAVE_X11=1
-[ "$MODE" = auto ] && {
-	if [ "$WL_COMP" != none ]; then MODE=wayland
-	elif [ "$HAVE_X11" = 1 ]; then MODE=x11
-	elif [ "$DUMMY" = 1 ]; then MODE=dummy
-	else MODE=none; warn "no desktop detected; installing agent only (use --mode dummy for headless X11)"
-	fi
-}
-case "$MODE" in
-hybrid|wayland|x11|dummy|none) ;;
-*) die "invalid --mode $MODE (use auto, hybrid, wayland, x11, dummy or none)" ;;
-esac
-log "desktop: wayland=$WL_COMP x11=$HAVE_X11 dummy=$DUMMY (mode $MODE)"
 
 case "$MODE" in
 hybrid) setup_hybrid ;;

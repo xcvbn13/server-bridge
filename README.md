@@ -89,7 +89,7 @@ What it does, per detected desktop:
 |---|---|
 | Wayland (`labwc`/`wayfire`/`weston`) | enables `wayvnc`, sets `/etc/wayvnc/config` to `address=127.0.0.1`, `enable_auth=false`, restarts `wayvnc.service` |
 | X11 (`Xorg`) | installs `x11vnc`, resolves the live display/auth and runs as the Xorg owner |
-| Hybrid | one service selects supported Wayland first, otherwise X11; never runs both VNC servers together |
+| Hybrid | shares an active X11 session, or starts an isolated 1920×1080 Xvfb desktop as the installing user when headless; selection reruns at service start |
 | none (Lite/headless) | skips VNC, installs the agent only; warns how to boot to Desktop |
 
 The VNC server always binds `127.0.0.1` only — the agent is the only thing that
