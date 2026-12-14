@@ -8,7 +8,7 @@ const modes = {
   },
   hybrid: {
     label: 'Hybrid (monitor + headless)',
-    warning: 'Requires an installed X11 desktop. Uses the active session when available; otherwise starts an isolated 1920×1080 virtual desktop as the installing user. Selection reruns at boot or service restart. The fallback is a separate session, so applications from another session do not move into it.',
+    warning: 'Requires an installed X11 desktop. Adds a 1920×1080 virtual output beside the physical monitor, with 1280×720 also available. Reboot or restart the display manager to load it. If Xorg is unavailable, an isolated virtual desktop starts instead. Mirroring must use a resolution supported by both displays.',
   },
   wayland: {
     label: 'Wayland only',

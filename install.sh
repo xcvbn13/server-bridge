@@ -13,8 +13,8 @@
 #   --server URL      dashboard URL
 #   --token TOKEN     join token from the dashboard
 #   --mode MODE       auto (default) | hybrid | wayland | x11 | dummy | none
-#                     hybrid: use an active X11 session, or start an isolated
-#                     1920x1080 virtual desktop when no monitor/session exists
+#                     hybrid: add a 16:9 virtual output beside a physical
+#                     monitor; fall back to an isolated virtual desktop if needed
 #                     dummy: headless X11 box without a monitor — installs
 #                     xserver-xorg-video-dummy, a 1920x1080 virtual display and
 #                     lightdm autologin (needs a desktop installed)
@@ -299,9 +299,9 @@ for _ in $(seq 1 30); do
             owner=$(ps -eo user:32,args= | grep -E '/Xorg([[:space:]]|$)' | head -n 1 | awk '{print $1}' || true)
             if [ "$(id -u)" = 0 ] && [ "$owner" != root ] && [ -n "$owner" ]; then
                 exec runuser -u "$owner" -- /usr/bin/x11vnc "$@" \
-                    -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0
+                    -no6 -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0
             fi
-            exec /usr/bin/x11vnc "$@" -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0
+            exec /usr/bin/x11vnc "$@" -no6 -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0
         fi
     fi
     sleep 1
@@ -333,12 +333,55 @@ UNIT
 	state_add "svc server-bridge-x11vnc.service"
 }
 
-# setup_hybrid shares a real Xorg session when one exists. Otherwise it starts
-# an isolated 1920x1080 Xvfb desktop, without changing the physical Xorg config.
+# setup_dummy_output adds a 16:9 virtual output without disabling the physical
+# GPU. Virtual must be two integers; without it the dummy driver uses 1024x768.
+setup_dummy_output() {
+	have Xorg || warn "Xorg not found — install a desktop first (e.g. cinnamon-core + lightdm)"
+	if ! dpkg -s xserver-xorg-video-dummy >/dev/null 2>&1; then
+		apt_get xserver-xorg-video-dummy
+		state_add "pkg xserver-xorg-video-dummy"
+	fi
+	run install -d -m 0755 /etc/X11/xorg.conf.d
+	if [ "$DRY" = 1 ]; then
+		echo "+ write /etc/X11/xorg.conf.d/10-server-bridge-dummy.conf"
+	else
+		cat >/etc/X11/xorg.conf.d/10-server-bridge-dummy.conf <<'XORG'
+Section "Device"
+    Identifier "server-bridge-dummy"
+    Driver "dummy"
+    VideoRam 256000
+EndSection
+
+Section "Monitor"
+    Identifier "server-bridge-mon"
+    HorizSync 30-70
+    VertRefresh 50-75
+EndSection
+
+Section "Screen"
+    Identifier "server-bridge-scr"
+    Device "server-bridge-dummy"
+    Monitor "server-bridge-mon"
+    DefaultDepth 24
+    SubSection "Display"
+        Depth 24
+        Modes "1920x1080" "1280x720"
+        Virtual 1920 1080
+    EndSubSection
+EndSection
+XORG
+	fi
+	state_add "file /etc/X11/xorg.conf.d/10-server-bridge-dummy.conf"
+}
+
+# setup_hybrid adds a 16:9 dummy output to the real Xorg session. If no Xorg is
+# available, it starts an isolated 1920x1080 Xvfb desktop instead.
 setup_hybrid() {
 	log "installing monitor/headless hybrid remote desktop on 127.0.0.1:5900"
 	run systemctl disable --now wayvnc.service server-bridge-x11vnc.service vncserver-x11-serviced.service 2>/dev/null || true
 	have x11vnc || { apt_get x11vnc; state_add "pkg x11vnc"; }
+	setup_dummy_output
+	warn "the 16:9 virtual output activates after reboot or a display-manager restart"
 	have Xvfb || { apt_get xvfb; state_add "pkg xvfb"; }
 	have xauth || { apt_get xauth; state_add "pkg xauth"; }
 	if ! have x-session-manager || ! have dbus-run-session; then
@@ -353,12 +396,6 @@ setup_hybrid() {
 	''|root|*[!a-zA-Z0-9_.-]*) die "hybrid needs the non-root desktop user; run the installer with sudo from that account" ;;
 	esac
 	[ "$DRY" = 1 ] || id "$desktop_user" >/dev/null 2>&1 || die "desktop user not found: $desktop_user"
-	# A previous dummy install forces the dummy driver globally. Remove only our
-	# files so a physical monitor can work again after the next DM restart/reboot.
-	if [ -f /etc/X11/xorg.conf.d/10-server-bridge-dummy.conf ]; then
-		run rm -f /etc/X11/xorg.conf.d/10-server-bridge-dummy.conf /etc/lightdm/lightdm.conf.d/50-server-bridge-autologin.conf
-		warn "removed old dummy Xorg config; reboot or restart the display manager to restore physical output"
-	fi
 	run install -d -m 0700 /etc/server-bridge
 	local wrapper=/usr/local/libexec/server-bridge-vnc
 	if [ "$DRY" = 1 ]; then
@@ -390,9 +427,9 @@ for _ in $(seq 1 15); do
             [ -n "$auth" ] && set -- "$@" -auth "$auth" || set -- "$@" -auth guess
             if [ "$owner" != root ]; then
                 exec runuser -u "$owner" -- /usr/bin/x11vnc "$@" \
-                    -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0
+                    -no6 -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0
             fi
-            exec /usr/bin/x11vnc "$@" -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0
+            exec /usr/bin/x11vnc "$@" -no6 -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0
         fi
     fi
     sleep 1
@@ -426,7 +463,7 @@ runuser -u "$owner" -- env HOME="$home" USER="$owner" LOGNAME="$owner" \
 exec runuser -u "$owner" -- env HOME="$home" USER="$owner" LOGNAME="$owner" \
     XDG_RUNTIME_DIR="$runtime" XAUTHORITY="$auth" DISPLAY=:99 \
     /usr/bin/x11vnc -display :99 -auth "$auth" \
-    -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0
+    -no6 -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0
 WRAPPER
 		chmod 0755 "$wrapper"
 		cat >/etc/systemd/system/server-bridge-vnc.service <<'UNIT'
@@ -458,41 +495,7 @@ UNIT
 # lightdm (Mint's default DM); the config applies after a DM restart/reboot.
 setup_dummy() {
 	log "setting up a virtual 1920x1080 display (xorg-video-dummy)"
-	have Xorg || warn "Xorg not found — install a desktop first (e.g. cinnamon-core + lightdm)"
-	if ! dpkg -s xserver-xorg-video-dummy >/dev/null 2>&1; then
-		apt_get xserver-xorg-video-dummy
-		state_add "pkg xserver-xorg-video-dummy"
-	fi
-	run install -d -m 0755 /etc/X11/xorg.conf.d
-	if [ "$DRY" = 1 ]; then
-		echo "+ write /etc/X11/xorg.conf.d/10-server-bridge-dummy.conf"
-	else
-		cat >/etc/X11/xorg.conf.d/10-server-bridge-dummy.conf <<'XORG'
-Section "Device"
-    Identifier "server-bridge-dummy"
-    Driver "dummy"
-    VideoRam 256000
-EndSection
-
-Section "Monitor"
-    Identifier "server-bridge-mon"
-    HorizSync 30-70
-    VertRefresh 50-75
-EndSection
-
-Section "Screen"
-    Identifier "server-bridge-scr"
-    Device "server-bridge-dummy"
-    Monitor "server-bridge-mon"
-    DefaultDepth 24
-    SubSection "Display"
-        Depth 24
-        Modes "1920x1080"
-    EndSubSection
-EndSection
-XORG
-	fi
-	state_add "file /etc/X11/xorg.conf.d/10-server-bridge-dummy.conf"
+	setup_dummy_output
 	if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] && have lightdm; then
 		run install -d -m 0755 /etc/lightdm/lightdm.conf.d
 		if [ "$DRY" = 1 ]; then
