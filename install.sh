@@ -259,16 +259,47 @@ setup_wayland() {
 setup_x11() {
 	log "installing x11vnc on 127.0.0.1:5900"
 	have x11vnc || { apt_get x11vnc; state_add "pkg x11vnc"; }
+	local wrapper=/usr/local/libexec/server-bridge-x11vnc
 	if [ "$DRY" = 1 ]; then
+		echo "+ write $wrapper"
 		echo "+ write /etc/systemd/system/server-bridge-x11vnc.service"
 	else
+		install -d -m 0755 "$(dirname "$wrapper")"
+		cat >"$wrapper" <<'WRAPPER'
+#!/usr/bin/env bash
+set -eu
+
+# GDM starts Xorg with -displayfd, so :0 and -auth guess are unreliable.
+# Resolve both values from the live Xorg command line/socket at service start.
+for _ in $(seq 1 30); do
+    xorg_args=$(ps -eo args= | grep -E '/Xorg([[:space:]]|$)' | head -n 1 || true)
+    if [ -n "$xorg_args" ]; then
+        auth=$(printf '%s\\n' "$xorg_args" | awk '{for (i=1; i<=NF; i++) if ($i == "-auth") print $(i+1)}')
+        display=$(printf '%s\\n' "$xorg_args" | awk '{for (i=1; i<=NF; i++) if ($i == "-display") print $(i+1)}')
+        if [ -z "$display" ]; then
+            socket=$(find /tmp/.X11-unix -maxdepth 1 -type s -name 'X[0-9]*' -printf '%f\\n' 2>/dev/null | sort -V | tail -n 1 || true)
+            [ -n "$socket" ] && display=":${socket#X}"
+        fi
+        if [ -n "$display" ]; then
+            set -- -display "$display"
+            [ -n "$auth" ] && set -- "$@" -auth "$auth" || set -- "$@" -auth guess
+            exec /usr/bin/x11vnc "$@" -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0
+        fi
+    fi
+    sleep 1
+done
+printf '%s\\n' "Xorg display/auth not found" >&2
+exit 1
+WRAPPER
+		chmod 0755 "$wrapper"
 		cat >/etc/systemd/system/server-bridge-x11vnc.service <<'UNIT'
 [Unit]
 Description=Server Bridge x11vnc
-After=graphical.target
+After=display-manager.service graphical.target
+Wants=display-manager.service
 
 [Service]
-ExecStart=/usr/bin/x11vnc -display :0 -auth guess -localhost -rfbport 5900 -nopw -forever -shared -repeat -noxdamage -wait 20
+ExecStart=/usr/local/libexec/server-bridge-x11vnc
 Restart=always
 RestartSec=3
 
@@ -276,6 +307,7 @@ RestartSec=3
 WantedBy=multi-user.target
 UNIT
 	fi
+	state_add "file $wrapper"
 	state_add "file /etc/systemd/system/server-bridge-x11vnc.service"
 	run systemctl daemon-reload
 	run systemctl enable --now server-bridge-x11vnc.service
