@@ -36,7 +36,7 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
         {err && <div className="error">{err}</div>}
         <button type="submit">Sign in</button>
         <p className="muted">
-          Registrasi ditutup. Untuk membuat akun, hubungi{' '}
+          Registration is closed. To create an account, please contact{' '}
           <a href="mailto:imamyabunaiya13@gmail.com">imamyabunaiya13@gmail.com</a>.
         </p>
       </form>
