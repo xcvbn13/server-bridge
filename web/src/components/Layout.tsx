@@ -12,7 +12,10 @@ export default function Layout({ children, user, onLogout }: { children: ReactNo
   return (
     <div className="page">
       <header className="bar">
-        <strong>Server Bridge</strong>
+        <Link to="/" className="brand" aria-label="Server Bridge home">
+          <img src="/favicon.png" alt="" width="38" height="38" />
+          <strong>Server Bridge</strong>
+        </Link>
         <Link to="/">Devices</Link>
         <Link to="/groups">Groups</Link>
         {user?.role === 'admin' && <Link to="/users">Users</Link>}

@@ -26,7 +26,8 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
   return (
     <div className="center">
       <form className="card auth" onSubmit={submit}>
-        <h1>Server Bridge</h1>
+        <img className="auth-logo" src="/logo.webp" alt="Server Bridge" width="230" height="230" />
+        <h1 className="sr-only">Server Bridge</h1>
         <p className="muted">Sign in to reach your devices.</p>
         <input placeholder="username" value={username} onChange={(e) => setUsername(e.target.value)} autoFocus />
         <input type="password" placeholder="password" value={password} onChange={(e) => setPassword(e.target.value)} />
