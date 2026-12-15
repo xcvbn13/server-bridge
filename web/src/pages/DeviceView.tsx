@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import RFB from '@novnc/novnc'
 import { api, type Device } from '../api'
+import ThemeToggle from '../components/ThemeToggle'
 
 export default function DeviceView() {
   const { id } = useParams()
@@ -83,14 +84,48 @@ export default function DeviceView() {
   }, [device?.online, id])
 
   useEffect(() => {
-    const onFs = () => setFull(Boolean(document.fullscreenElement))
+    const kb = (navigator as any).keyboard
+    // In fullscreen, stop keys from acting on the local OS/browser: Meta/Win,
+    // Alt+Tab, Alt+F4, Ctrl+W/T/N/L/P, F11/F12, Escape, etc. Keyboard Lock
+    // redirects OS-reserved keys to the page; preventDefault is the fallback
+    // and lets noVNC still receive the key event.
+    const blockLocal = (e: KeyboardEvent) => {
+      if (document.fullscreenElement) e.preventDefault()
+    }
+    const onFs = () => {
+      const active = Boolean(document.fullscreenElement)
+      setFull(active)
+      if (active) {
+        kb?.lock?.().catch(() => {})
+        window.addEventListener('keydown', blockLocal, true)
+        window.addEventListener('keyup', blockLocal, true)
+      } else {
+        kb?.unlock?.()
+        window.removeEventListener('keydown', blockLocal, true)
+        window.removeEventListener('keyup', blockLocal, true)
+      }
+    }
     document.addEventListener('fullscreenchange', onFs)
-    return () => document.removeEventListener('fullscreenchange', onFs)
+    return () => {
+      document.removeEventListener('fullscreenchange', onFs)
+      window.removeEventListener('keydown', blockLocal, true)
+      window.removeEventListener('keyup', blockLocal, true)
+      kb?.unlock?.()
+    }
   }, [])
 
-  function toggleFullscreen() {
-    if (document.fullscreenElement) void document.exitFullscreen()
-    else void screen.current?.requestFullscreen()
+  async function toggleFullscreen() {
+    if (document.fullscreenElement) {
+      await document.exitFullscreen()
+      return
+    }
+    try {
+      await screen.current?.requestFullscreen()
+      // Must be called while fullscreen and inside the click's user gesture.
+      await (navigator as any).keyboard?.lock?.()
+    } catch {
+      /* Keyboard Lock unsupported or denied; preventDefault fallback remains */
+    }
   }
 
   useEffect(() => {
@@ -153,10 +188,15 @@ export default function DeviceView() {
         <Link to="/">← Back</Link>
         <strong>{device?.name ?? 'Device'}</strong>
         <div className="spacer" />
+        <ThemeToggle />
         <button className="ghost" onClick={toggleScale} title="Scale remote screen to fit">
           {scaled ? 'Scaled' : '1:1'}
         </button>
-        <button className="ghost" onClick={toggleFullscreen}>
+        <button
+          className="ghost"
+          onClick={toggleFullscreen}
+          title={full ? 'Exit fullscreen (local shortcuts are captured)' : 'Fullscreen with local shortcuts captured'}
+        >
           {full ? 'Exit fullscreen' : 'Fullscreen'}
         </button>
         <label className="range" title="1 = least bandwidth, 10 = sharpest">

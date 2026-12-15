@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { api, type FSEntry } from '../api'
+import ThemeToggle from '../components/ThemeToggle'
 
 function join(dir: string, name: string) {
   return dir === '/' ? `/${name}` : `${dir}/${name}`
@@ -82,6 +83,7 @@ export default function Files() {
         <Link to={`/devices/${id}`}>← Back</Link>
         <strong>Files</strong>
         <div className="spacer" />
+        <ThemeToggle />
         <Link to={`/devices/${id}/terminal`}>Terminal</Link>
       </header>
 

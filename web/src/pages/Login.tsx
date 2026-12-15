@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, type User } from '../api'
+import ThemeToggle from '../components/ThemeToggle'
 
 export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
   const [username, setUsername] = useState('')
@@ -25,6 +26,7 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
 
   return (
     <div className="center">
+      <div className="theme-fixed"><ThemeToggle /></div>
       <form className="card auth" onSubmit={submit}>
         <img className="auth-logo" src="/logo.webp" alt="Server Bridge" width="230" height="230" />
         <h1 className="sr-only">Server Bridge</h1>
