@@ -14,8 +14,7 @@ export default function Layout({ children, user, onLogout }: { children: ReactNo
     <div className="page">
       <header className="bar">
         <Link to="/" className="brand" aria-label="Server Bridge home">
-          <img src="/favicon.png" alt="" width="38" height="38" />
-          <strong>Server Bridge</strong>
+          <img src="/logo.webp" alt="" width="75" height="75" />
         </Link>
         <Link to="/">Devices</Link>
         <Link to="/groups">Groups</Link>
