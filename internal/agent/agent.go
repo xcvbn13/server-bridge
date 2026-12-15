@@ -213,19 +213,29 @@ func restartAgentService() {
 	log.Printf("agent service restarted with the new config")
 }
 
+func agentYamuxConfig() *yamux.Config {
+	cfg := yamux.DefaultConfig()
+	cfg.EnableKeepAlive = true
+	cfg.KeepAliveInterval = 30 * time.Second
+	return cfg
+}
+
 func runOnce(ctx context.Context, cfg config, s settings) error {
 	h := http.Header{}
 	h.Set("X-Device-Id", cfg.DeviceID)
 	h.Set("X-Device-Secret", cfg.Secret)
 
-	c, _, err := websocket.Dial(ctx, strings.TrimRight(cfg.Server, "/")+"/agent", &websocket.DialOptions{HTTPHeader: h})
+	c, _, err := websocket.Dial(ctx, strings.TrimRight(cfg.Server, "/")+"/agent", &websocket.DialOptions{
+		HTTPHeader:     h,
+		CompressionMode: websocket.CompressionDisabled,
+	})
 	if err != nil {
 		return err
 	}
 	c.SetReadLimit(-1)
 	conn := websocket.NetConn(ctx, c, websocket.MessageBinary)
 
-	sess, err := yamux.Client(conn, nil)
+	sess, err := yamux.Client(conn, agentYamuxConfig())
 	if err != nil {
 		c.Close(websocket.StatusInternalError, "mux")
 		return err

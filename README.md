@@ -68,7 +68,10 @@ but cannot rename or delete them.
 
 The included Compose setup binds the application to `127.0.0.1:8082`. Put a
 TLS-capable reverse proxy such as Caddy or nginx in front of it and enable
-WebSocket proxying.
+WebSocket proxying. Disable proxy buffering and WebSocket compression; VNC
+framebuffer data is already encoded. Keep HTTP keepalive enabled. The endpoint
+`GET /api/devices/{id}/latency` reports server-to-agent RTT; measure
+browser-to-server separately with browser DevTools or a WebSocket ping.
 
 ### Linux endpoint
 

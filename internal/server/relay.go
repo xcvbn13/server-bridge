@@ -11,12 +11,26 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/coder/websocket"
 	"github.com/hashicorp/yamux"
 
 	"github.com/xcvbn13/server-bridge/internal/proto"
 )
+
+var websocketOptions = &websocket.AcceptOptions{
+	// Framebuffer data is already encoded by VNC; proxy compression adds CPU and
+	// latency without reducing useful traffic.
+	CompressionMode: websocket.CompressionDisabled,
+}
+
+func serverYamuxConfig() *yamux.Config {
+	cfg := yamux.DefaultConfig()
+	cfg.EnableKeepAlive = true
+	cfg.KeepAliveInterval = 30 * time.Second
+	return cfg
+}
 
 // handleAgent accepts the single outbound connection from a device and serves
 // a yamux session over it.
@@ -33,14 +47,14 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{})
+	c, err := websocket.Accept(w, r, websocketOptions)
 	if err != nil {
 		return
 	}
 	c.SetReadLimit(-1)
 	conn := websocket.NetConn(r.Context(), c, websocket.MessageBinary)
 
-	sess, err := yamux.Server(conn, nil)
+	sess, err := yamux.Server(conn, serverYamuxConfig())
 	if err != nil {
 		c.Close(websocket.StatusInternalError, "mux")
 		return
@@ -108,7 +122,7 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{})
+	c, err := websocket.Accept(w, r, websocketOptions)
 	if err != nil {
 		return
 	}
@@ -160,6 +174,19 @@ func pipeTerminal(ctx context.Context, c *websocket.Conn, stream net.Conn) {
 			break
 		}
 	}
+}
+
+func (s *Server) handleLatency(w http.ResponseWriter, r *http.Request) {
+	_, _, sess, ok := s.authorizeDevice(w, r, r.PathValue("id"))
+	if !ok {
+		return
+	}
+	started := time.Now()
+	if _, err := sess.Ping(); err != nil {
+		writeError(w, http.StatusServiceUnavailable, "device offline")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int64{"server_agent_ms": time.Since(started).Milliseconds()})
 }
 
 func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {

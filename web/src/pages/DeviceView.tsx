@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import RFB from '@novnc/novnc'
-import { api, type Device } from '../api'
+import { api, type Device, type Latency } from '../api'
 import ThemeToggle from '../components/ThemeToggle'
 
 export default function DeviceView() {
   const { id } = useParams()
   const [device, setDevice] = useState<Device | null>(null)
   const [status, setStatus] = useState('loading')
+  const [latency, setLatency] = useState<Latency | null>(null)
   const [clipboard, setClipboard] = useState('')
   const [note, setNote] = useState('')
   const [quality, setQuality] = useState(9)
@@ -39,6 +40,11 @@ export default function DeviceView() {
       clearInterval(t)
     }
   }, [id])
+
+  useEffect(() => {
+    if (!device?.online || !id) return
+    api<Latency>(`/api/devices/${id}/latency`).then(setLatency).catch(() => setLatency(null))
+  }, [device?.online, id])
 
   useEffect(() => {
     if (!device?.online || !screen.current) return
@@ -211,7 +217,7 @@ export default function DeviceView() {
         </button>
         <Link to={`/devices/${id}/terminal`}>Terminal</Link>
         <Link to={`/devices/${id}/files`}>Files</Link>
-        <span className="muted">{note || status}</span>
+        <span className="muted">{note || status}{latency && ` · server→agent ${latency.server_agent_ms}ms`}</span>
       </header>
       <div className="screen" ref={screen} />
     </div>

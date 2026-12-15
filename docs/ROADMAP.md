@@ -16,6 +16,13 @@ Status: **v0.1 core complete** — the whole flow works end to end.
 - **P6 Installer driver** — `install.sh` auto-detects Wayland/X11, configures a
   loopback-only VNC server, enrolls, installs systemd units.
 
+## Network optimization
+
+- WebSocket relay disables per-message compression for already-encoded VNC data.
+- Agent yamux keepalive stays enabled on both sides.
+- `GET /api/devices/{id}/latency` measures server-to-agent RTT.
+- Deployment remains relay-first. WebRTC direct media/input path is deferred until signaling, authorization, ICE policy, and relay fallback are specified.
+
 ## Next, in order
 
 1. **Device management** — rename, delete, rotate secret/re-enroll. API + UI.

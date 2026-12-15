@@ -10,6 +10,8 @@ export type Device = {
   owner_user_id: string
   owner_group_id: string
 }
+export type Latency = { server_agent_ms: number }
+
 export type Metrics = {
   cpu_percent: number
   mem_used: number
