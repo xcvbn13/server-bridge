@@ -8,7 +8,7 @@ const modes = {
   },
   hybrid: {
     label: 'Hybrid (monitor + headless)',
-    warning: 'Uses the real GPU, never the dummy driver. Forces the primary or first HDMI/DP output to 1920×1080, falling back to 1280×720. Reboot or restart the display manager after installation. A fully disconnected output may require the kernel video=OUTPUT:1920x1080@60e parameter shown in the service journal. An isolated Xvfb desktop starts if Xorg is unavailable.',
+    warning: 'Uses the real GPU, never the dummy driver. Forces the primary or first HDMI/DP output to 1920×1080, falling back to 1280×720. Reboot or restart the display manager after installation. A fully disconnected output may require the kernel video=HDMI-A-1:1920x1080@60e parameter shown in the service journal. An isolated Xvfb desktop starts if Xorg is unavailable.',
   },
   wayland: {
     label: 'Wayland only',

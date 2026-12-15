@@ -313,7 +313,7 @@ WRAPPER
 		cat >/etc/systemd/system/server-bridge-x11vnc.service <<'UNIT'
 [Unit]
 Description=Server Bridge x11vnc
-After=display-manager.service graphical.target
+After=display-manager.service
 Wants=display-manager.service
 
 [Service]
@@ -322,13 +322,13 @@ Restart=always
 RestartSec=3
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=graphical.target
 UNIT
 	fi
 	state_add "file $wrapper"
 	state_add "file /etc/systemd/system/server-bridge-x11vnc.service"
 	run systemctl daemon-reload
-	run systemctl enable server-bridge-x11vnc.service
+	run systemctl reenable server-bridge-x11vnc.service
 	run systemctl restart server-bridge-x11vnc.service
 	state_add "svc server-bridge-x11vnc.service"
 }
@@ -420,6 +420,7 @@ output=${SERVER_BRIDGE_OUTPUT:-}
 [ -n "$output" ] || output=$(printf '%s\n' "$query" | awk '/ connected primary/{print $1; exit}')
 [ -n "$output" ] || output=$(printf '%s\n' "$query" | awk '/ connected/ && $1 ~ /^(HDMI|DP|DVI|VGA)/{print $1; exit}')
 [ -n "$output" ] || output=$(printf '%s\n' "$query" | awk '/ connected/{print $1; exit}')
+[ -n "$output" ] || output=$(printf '%s\n' "$query" | awk '/ disconnected/ && $1 == "HDMI-A-2"{print $1; exit}')
 [ -n "$output" ] || output=$(printf '%s\n' "$query" | awk '/ disconnected/ && $1 ~ /^(HDMI|DP|DVI|VGA)/{print $1; exit}')
 [ -n "$output" ] || exit 0
 
@@ -435,7 +436,7 @@ if set_mode "1920x1080" 173.00 1920 2048 2248 2576 1080 1083 1088 1120 -hsync +v
 elif set_mode "1280x720" 74.50 1280 1390 1430 1650 720 725 730 750 +hsync +vsync; then
     printf '%s\n' "Forced $output to 1280x720"
 else
-    printf '%s\n' "Could not force $output; fully headless boot may require kernel parameter video=$output:1920x1080@60e" >&2
+    printf '%s\n' "Could not force $output; fully headless boot may require kernel parameter video=HDMI-A-1:1920x1080@60e" >&2
 fi
 exit 0
 DISPLAY_SCRIPT

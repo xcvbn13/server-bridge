@@ -89,7 +89,7 @@ What it does, per detected desktop:
 |---|---|
 | Wayland (`labwc`/`wayfire`/`weston`) | enables `wayvnc`, sets `/etc/wayvnc/config` to `address=127.0.0.1`, `enable_auth=false`, restarts `wayvnc.service` |
 | X11 (`Xorg`) | installs `x11vnc`, resolves the live display/auth and runs as the Xorg owner |
-| Hybrid | uses the real GPU only (no dummy driver), forces 1920×1080 or 1280×720 through a LightDM/`xrandr` hook, and starts an isolated Xvfb desktop if Xorg is unavailable; fully headless GPUs may need a kernel `video=OUTPUT:1920x1080@60e` parameter |
+| Hybrid | uses the real GPU only (no dummy driver), forces 1920×1080 or 1280×720 through a LightDM/`xrandr` hook, and starts an isolated Xvfb desktop if Xorg is unavailable; fully headless GPUs may need a kernel `video=HDMI-A-1:1920x1080@60e` parameter |
 | none (Lite/headless) | skips VNC, installs the agent only; warns how to boot to Desktop |
 
 The VNC server always binds `127.0.0.1` only — the agent is the only thing that

@@ -30,6 +30,12 @@ sed -n '/<<.DISPLAY_SCRIPT.$/,/^DISPLAY_SCRIPT$/p' "$tmp/hybrid-install.sh" | se
 sh -n "$tmp/force-display.sh"
 grep -Fq 'set_mode "1920x1080" 173.00' "$tmp/force-display.sh"
 grep -Fq 'set_mode "1280x720" 74.50' "$tmp/force-display.sh"
+grep -Fq 'video=HDMI-A-1:1920x1080@60e' "$tmp/force-display.sh"
+grep -Fq '$1 == "HDMI-A-2"' "$tmp/force-display.sh"
+sed -n '/server-bridge-x11vnc.service <<.UNIT.$/,/^UNIT$/p' "$root/install.sh" >"$tmp/x11vnc.unit"
+grep -Fqx 'After=display-manager.service' "$tmp/x11vnc.unit"
+grep -Fqx 'WantedBy=graphical.target' "$tmp/x11vnc.unit"
+grep -Fq 'systemctl reenable server-bridge-x11vnc.service' "$root/install.sh"
 cat >"$tmp/xrandr" <<'MOCK'
 #!/bin/sh
 if [ "${1:-}" = --query ]; then
