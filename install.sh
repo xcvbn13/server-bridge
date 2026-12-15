@@ -245,12 +245,26 @@ set_key() {
 	fi
 }
 
+# Stop every VNC backend before selecting one. Remove only units owned by this
+# installer, so switching modes cannot leave an old server enabled or visible.
+prepare_vnc_mode() {
+	local keep=${1:-} unit
+	for unit in server-bridge-vnc.service server-bridge-x11vnc.service rpibridge-x11vnc.service wayvnc.service vncserver-x11-serviced.service; do
+		if [ "$DRY" = 1 ]; then
+			run systemctl disable --now "$unit"
+		else
+			systemctl disable --now "$unit" 2>/dev/null || true
+		fi
+	done
+	for unit in server-bridge-vnc.service server-bridge-x11vnc.service rpibridge-x11vnc.service; do
+		[ "$unit" = "$keep" ] || run rm -f "/etc/systemd/system/$unit"
+	done
+	run systemctl daemon-reload
+}
+
 setup_wayland() {
 	log "configuring wayvnc on 127.0.0.1:5900"
-	# Only one server may own port 5900 when switching between install modes.
-	run systemctl disable --now server-bridge-vnc.service server-bridge-x11vnc.service 2>/dev/null || true
-	# RealVNC would fight wayvnc for 5900; make sure it is off.
-	run systemctl disable --now vncserver-x11-serviced.service 2>/dev/null || true
+	prepare_vnc_mode
 	if have raspi-config; then
 		run raspi-config nonint do_vnc 0 || warn "raspi-config do_vnc failed; continuing"
 	fi
@@ -260,14 +274,14 @@ setup_wayland() {
 	set_key /etc/wayvnc/config address 127.0.0.1
 	set_key /etc/wayvnc/config port 5900
 	set_key /etc/wayvnc/config enable_auth false
-	run systemctl enable wayvnc.service
+	run systemctl reenable wayvnc.service
 	state_add "svc wayvnc.service"
 	run systemctl restart wayvnc.service
 }
 
 setup_x11() {
 	log "installing x11vnc on 127.0.0.1:5900"
-	run systemctl disable --now server-bridge-vnc.service wayvnc.service 2>/dev/null || true
+	prepare_vnc_mode server-bridge-x11vnc.service
 	have x11vnc || { apt_get x11vnc; state_add "pkg x11vnc"; }
 	local wrapper=/usr/local/libexec/server-bridge-x11vnc
 	if [ "$DRY" = 1 ]; then
@@ -378,7 +392,7 @@ XORG
 # available, it starts an isolated 1920x1080 Xvfb desktop instead.
 setup_hybrid() {
 	log "installing monitor/headless hybrid remote desktop on 127.0.0.1:5900"
-	run systemctl disable --now wayvnc.service server-bridge-x11vnc.service vncserver-x11-serviced.service 2>/dev/null || true
+	prepare_vnc_mode server-bridge-vnc.service
 	have x11vnc || { apt_get x11vnc; state_add "pkg x11vnc"; }
 	have xrandr || { apt_get x11-xserver-utils; state_add "pkg x11-xserver-utils"; }
 	# Dummy belongs to --mode dummy only; leaving it enabled makes Xorg ignore
@@ -534,7 +548,7 @@ UNIT
 	state_add "file $wrapper"
 	state_add "file /etc/systemd/system/server-bridge-vnc.service"
 	run systemctl daemon-reload
-	run systemctl enable server-bridge-vnc.service
+	run systemctl reenable server-bridge-vnc.service
 	run systemctl restart server-bridge-vnc.service
 	state_add "svc server-bridge-vnc.service"
 }
@@ -544,6 +558,7 @@ UNIT
 # lightdm (Mint's default DM); the config applies after a DM restart/reboot.
 setup_dummy() {
 	log "setting up a virtual 1920x1080 display (xorg-video-dummy)"
+	prepare_vnc_mode server-bridge-x11vnc.service
 	setup_dummy_output
 	if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] && have lightdm; then
 		run install -d -m 0755 /etc/lightdm/lightdm.conf.d
@@ -623,15 +638,21 @@ state_add "file /etc/systemd/system/server-bridge-agent.service"
 # Pre-rebrand installs: stop the old unit so two agents never run at once.
 run systemctl disable --now rpibridge-agent.service 2>/dev/null || true
 run systemctl daemon-reload
-run systemctl enable server-bridge-agent.service
+run systemctl reenable server-bridge-agent.service
 state_add "svc server-bridge-agent.service"
 run systemctl restart server-bridge-agent.service
 
 if [ "$DRY" = 0 ] && [ "$MODE" != none ]; then
+	case "$MODE" in
+	wayland) vnc_unit=wayvnc.service ;;
+	x11) vnc_unit=server-bridge-x11vnc.service ;;
+	hybrid) vnc_unit=server-bridge-vnc.service ;;
+	dummy) vnc_unit=server-bridge-x11vnc.service ;;
+	esac
 	if ss -tln 2>/dev/null | grep -q '127.0.0.1:5900'; then
-		log "VNC listening on 127.0.0.1:5900"
+		log "VNC listening on 127.0.0.1:5900 ($vnc_unit)"
 	else
-		warn "VNC not listening yet; check: systemctl status server-bridge-vnc (or wayvnc/server-bridge-x11vnc)"
+		warn "VNC not listening yet; check: systemctl status $vnc_unit"
 	fi
 fi
 
