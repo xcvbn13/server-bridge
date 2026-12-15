@@ -516,7 +516,7 @@ WRAPPER
 		cat >/etc/systemd/system/server-bridge-vnc.service <<'UNIT'
 [Unit]
 Description=Server Bridge monitor/headless hybrid VNC
-After=display-manager.service graphical.target
+After=display-manager.service
 Wants=display-manager.service
 
 [Service]
@@ -525,7 +525,7 @@ Restart=always
 RestartSec=3
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=graphical.target
 UNIT
 	fi
 	state_add "file /etc/server-bridge/desktop-user"
