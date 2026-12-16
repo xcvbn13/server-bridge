@@ -6,6 +6,9 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 bash -n "$root/install.sh"
+for module in common detect binary packages modes agent; do
+    cmp "$root/installer/$module.sh" "$root/internal/server/installer/$module.sh"
+done
 sed -n '/^setup_hybrid()/,/^# setup_dummy gives/p' "$root/installer/modes.sh" |
     sed -n '/<<.WRAPPER.$/,/^WRAPPER$/p' | sed '1d;$d' >"$tmp/hybrid.sh"
 bash -n "$tmp/hybrid.sh"

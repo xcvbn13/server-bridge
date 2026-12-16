@@ -25,6 +25,7 @@ RUN apk add --no-cache ca-certificates
 COPY --from=build /out/server-bridge /usr/local/bin/server-bridge
 COPY --from=web /app/web/dist /srv/web
 COPY install.sh /srv/web/install.sh
+COPY installer /srv/web/installer
 ENV ADDR=:8082 WEB_DIR=/srv/web
 EXPOSE 8082
 ENTRYPOINT ["server-bridge", "server"]

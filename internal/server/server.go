@@ -93,6 +93,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 
 	mux.HandleFunc("GET /agent", s.handleAgent)
 	mux.HandleFunc("GET /download/{name}", s.handleDownload)
+	mux.HandleFunc("GET /installer/{name}", s.handleInstallerFile)
 	mux.HandleFunc("GET /api/devices/{id}/fs/list", s.requireUser(s.handleFSList))
 	mux.HandleFunc("GET /api/devices/{id}/fs/download", s.requireUser(s.handleFSDownload))
 	mux.HandleFunc("POST /api/devices/{id}/fs/upload", s.requireUser(s.handleFSUpload))

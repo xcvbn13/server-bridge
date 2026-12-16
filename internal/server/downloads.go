@@ -13,7 +13,29 @@ import (
 //go:embed all:downloads
 var downloadsFS embed.FS
 
+// Installer modules are served separately because piped shell execution has no
+// filesystem directory from which install.sh can source them.
+//
+//go:embed all:installer
+var installerFS embed.FS
+
 var downloadNameRe = regexp.MustCompile(`^(server-bridge-linux-[a-z0-9]+|SHA256SUMS)$`)
+var installerNameRe = regexp.MustCompile(`^(common|detect|binary|packages|modes|agent)\.sh$`)
+
+func (s *Server) handleInstallerFile(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !installerNameRe.MatchString(name) {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	b, err := installerFS.ReadFile("installer/" + name)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = w.Write(b)
+}
 
 func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")

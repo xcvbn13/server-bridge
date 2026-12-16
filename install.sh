@@ -27,8 +27,35 @@ RELEASE_BASE="${RELEASE_BASE:-}"
 CONFIG=/etc/server-bridge/agent.json
 STATE=/etc/server-bridge/installed.txt
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+MODULE_DIR="$SCRIPT_DIR/installer"
+MODULE_TMP=""
 
-. "$SCRIPT_DIR/installer/common.sh"
+# Parse only server URL before loading modules. Needed when script arrives via
+# `curl URL | sudo bash`, where local module files do not exist yet.
+for arg in "$@"; do
+	if [ "${prev_arg:-}" = --server ]; then SERVER="$arg"; fi
+	prev_arg="$arg"
+done
+
+# `curl URL | sudo bash` has no installer directory. Fetch micro-files from
+# same server before sourcing them; local execution keeps using repository files.
+if [ ! -f "$MODULE_DIR/common.sh" ]; then
+	INSTALL_BASE_URL="${INSTALL_BASE_URL:-$SERVER}"
+	[ -n "$INSTALL_BASE_URL" ] || { echo "--server is required when installer is piped" >&2; exit 2; }
+	MODULE_TMP=$(mktemp -d)
+	trap 'rm -rf "$MODULE_TMP"' EXIT
+	MODULE_DIR="$MODULE_TMP/installer"
+	mkdir -p "$MODULE_DIR"
+	curl -fsSL "${INSTALL_BASE_URL%/}/installer/common.sh" -o "$MODULE_DIR/common.sh"
+fi
+
+. "$MODULE_DIR/common.sh"
+
+if [ -n "$MODULE_TMP" ]; then
+	for module in detect binary packages modes agent; do
+		curl -fsSL "${INSTALL_BASE_URL%/}/installer/$module.sh" -o "$MODULE_DIR/$module.sh"
+	done
+fi
 
 if [ "$DRY" = 0 ] && [ "$(id -u)" -ne 0 ]; then
 	die "run as root (sudo $0 ...)"
@@ -50,10 +77,10 @@ elif [ -z "$RELEASE_BASE" ]; then
 fi
 
 ensure_hosts
-. "$SCRIPT_DIR/installer/detect.sh"
-. "$SCRIPT_DIR/installer/binary.sh"
-. "$SCRIPT_DIR/installer/packages.sh"
-. "$SCRIPT_DIR/installer/modes.sh"
+. "$MODULE_DIR/detect.sh"
+. "$MODULE_DIR/binary.sh"
+. "$MODULE_DIR/packages.sh"
+. "$MODULE_DIR/modes.sh"
 
 capture_packages
 case "$MODE" in
@@ -64,4 +91,4 @@ dummy) setup_dummy ;;
 none) ;;
 esac
 
-. "$SCRIPT_DIR/installer/agent.sh"
+. "$MODULE_DIR/agent.sh"
