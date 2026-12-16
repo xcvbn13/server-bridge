@@ -95,7 +95,7 @@ func Run(args []string) {
 		Shell:    pick(*shell, cfg.Shell, "/bin/bash"),
 		FileRoot: pick(*fileRoot, cfg.FileRoot, "/"),
 		User:     pick(*shellUser, cfg.TerminalUser, ""),
-		Capture:  pick(*captureMode, cfg.CaptureMode, "none"),
+		Capture:  pick(*captureMode, cfg.CaptureMode, "auto"),
 	}
 	ctx := context.Background()
 	for {

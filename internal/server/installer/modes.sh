@@ -55,9 +55,9 @@ for _ in $(seq 1 30); do
             fi
             if [ "$(id -u)" = 0 ] && [ "$owner" != root ] && [ -n "$owner" ]; then
                 exec runuser -u "$owner" -- /usr/bin/x11vnc "$@" \
-                    -no6 -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0 -noblank -nodpms -nonap
+                    -no6 -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0 -nodpms -nonap
             fi
-            exec /usr/bin/x11vnc "$@" -no6 -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0 -noblank -nodpms -nonap
+            exec /usr/bin/x11vnc "$@" -no6 -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0 -nodpms -nonap
         fi
     fi
     sleep 1
@@ -235,9 +235,9 @@ for _ in $(seq 1 15); do
             fi
             if [ "$owner" != root ]; then
                 exec runuser -u "$owner" -- /usr/bin/x11vnc "$@" \
-                    -no6 -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0 -noblank -nodpms -nonap
+                    -no6 -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0 -nodpms -nonap
             fi
-            exec /usr/bin/x11vnc "$@" -no6 -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0 -noblank -nodpms -nonap
+            exec /usr/bin/x11vnc "$@" -no6 -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0 -nodpms -nonap
         fi
     fi
     sleep 1
@@ -272,7 +272,7 @@ env DISPLAY=:99 XAUTHORITY="$auth" xset s off -dpms s noblank >/dev/null 2>&1 ||
 exec runuser -u "$owner" -- env HOME="$home" USER="$owner" LOGNAME="$owner" \
     XDG_RUNTIME_DIR="$runtime" XAUTHORITY="$auth" DISPLAY=:99 \
     /usr/bin/x11vnc -display :99 -auth "$auth" \
-    -no6 -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0 -noblank -nodpms -nonap
+    -no6 -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0 -nodpms -nonap
 WRAPPER
 		chmod 0755 "$wrapper"
 		cat >/etc/systemd/system/server-bridge-vnc.service <<'UNIT'

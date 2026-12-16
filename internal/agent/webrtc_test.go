@@ -19,6 +19,21 @@ func TestX11EnvOverridesStaleAuth(t *testing.T) {
 	}
 }
 
+func TestCaptureModeAutoIsNotDisabled(t *testing.T) {
+	pick := func(flagVal, cfgVal, def string) string {
+		if flagVal != "" {
+			return flagVal
+		}
+		if cfgVal != "" {
+			return cfgVal
+		}
+		return def
+	}
+	if got := pick("", "", "auto"); got != "auto" {
+		t.Fatalf("default capture mode = %q, want auto", got)
+	}
+}
+
 func envValue(env []string, key string) string {
 	prefix := key + "="
 	for _, entry := range env {

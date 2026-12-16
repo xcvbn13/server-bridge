@@ -15,6 +15,10 @@ bash -n "$tmp/hybrid.sh"
 grep -Fq '/usr/bin/Xvfb :99 -screen 0 1920x1080x24' "$tmp/hybrid.sh"
 grep -Fq '/usr/bin/x-session-manager' "$tmp/hybrid.sh"
 grep -Fq -- '-no6 -localhost -rfbport 5900' "$tmp/hybrid.sh"
+if grep -Fq -- '-noblank' "$root/installer/modes.sh"; then
+    echo "x11vnc does not support -noblank" >&2
+    exit 1
+fi
 sed -n '/^setup_dummy_output()/,/^XORG$/p' "$root/installer/modes.sh" |
     sed -n '/<<.XORG.$/,/^XORG$/p' | sed '1d;$d' >"$tmp/dummy.conf"
 grep -Fxq '        Modes "1920x1080" "1280x720"' "$tmp/dummy.conf"

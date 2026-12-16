@@ -163,6 +163,11 @@ func startWebRTCCapture(track *webrtc.TrackLocalStaticRTP, captureMode string, n
 		return nil, fmt.Errorf("video capture is disabled")
 	case "wayland":
 		return startWaylandCapture(track, notify)
+	case "auto", "":
+		if discoverWaylandEnv() != nil {
+			return startWaylandCapture(track, notify)
+		}
+		return startX11Capture(track, notify)
 	default:
 		return startX11Capture(track, notify)
 	}
