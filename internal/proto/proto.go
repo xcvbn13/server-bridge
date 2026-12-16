@@ -13,6 +13,7 @@ type WebRTCMessage struct {
 	SessionID string `json:"session_id"`
 	SDP       string `json:"sdp,omitempty"`
 	Candidate string `json:"candidate,omitempty"`
+	Error     string `json:"error,omitempty"`
 }
 
 // FSRequest is the first JSON line of a "files" stream request.

@@ -19,6 +19,7 @@ setup_x11() {
 	log "installing x11vnc on 127.0.0.1:5900"
 	prepare_vnc_mode server-bridge-x11vnc.service
 	have x11vnc || { apt_get x11vnc; state_add "pkg x11vnc"; }
+	have xset || { apt_get x11-xserver-utils; state_add "pkg x11-xserver-utils"; }
 	local wrapper=/usr/local/libexec/server-bridge-x11vnc
 	if [ "$DRY" = 1 ]; then
 		echo "+ write $wrapper"
@@ -47,11 +48,16 @@ for _ in $(seq 1 30); do
             # different UID. Resolve the session owner live instead of baking
             # SUDO_USER into the unit, which breaks after another user logs in.
             owner=$(ps -eo user:32,args= | grep -E '/Xorg([[:space:]]|$)' | head -n 1 | awk '{print $1}' || true)
+            if [ -n "$auth" ]; then
+                env DISPLAY="$display" XAUTHORITY="$auth" xset s off -dpms s noblank >/dev/null 2>&1 || true
+            else
+                env DISPLAY="$display" xset s off -dpms s noblank >/dev/null 2>&1 || true
+            fi
             if [ "$(id -u)" = 0 ] && [ "$owner" != root ] && [ -n "$owner" ]; then
                 exec runuser -u "$owner" -- /usr/bin/x11vnc "$@" \
-                    -no6 -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0
+                    -no6 -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0 -noblank -nodpms -nonap
             fi
-            exec /usr/bin/x11vnc "$@" -no6 -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0
+            exec /usr/bin/x11vnc "$@" -no6 -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0 -noblank -nodpms -nonap
         fi
     fi
     sleep 1
@@ -222,11 +228,16 @@ for _ in $(seq 1 15); do
             fi
             set -- -display "$display"
             [ -n "$auth" ] && set -- "$@" -auth "$auth" || set -- "$@" -auth guess
+            if [ -n "$auth" ]; then
+                env DISPLAY="$display" XAUTHORITY="$auth" xset s off -dpms s noblank >/dev/null 2>&1 || true
+            else
+                env DISPLAY="$display" xset s off -dpms s noblank >/dev/null 2>&1 || true
+            fi
             if [ "$owner" != root ]; then
                 exec runuser -u "$owner" -- /usr/bin/x11vnc "$@" \
-                    -no6 -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0
+                    -no6 -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0 -noblank -nodpms -nonap
             fi
-            exec /usr/bin/x11vnc "$@" -no6 -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0
+            exec /usr/bin/x11vnc "$@" -no6 -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0 -noblank -nodpms -nonap
         fi
     fi
     sleep 1
@@ -257,10 +268,11 @@ done
 runuser -u "$owner" -- env HOME="$home" USER="$owner" LOGNAME="$owner" \
     XDG_RUNTIME_DIR="$runtime" XAUTHORITY="$auth" DISPLAY=:99 \
     /usr/bin/dbus-run-session -- /usr/bin/x-session-manager &
+env DISPLAY=:99 XAUTHORITY="$auth" xset s off -dpms s noblank >/dev/null 2>&1 || true
 exec runuser -u "$owner" -- env HOME="$home" USER="$owner" LOGNAME="$owner" \
     XDG_RUNTIME_DIR="$runtime" XAUTHORITY="$auth" DISPLAY=:99 \
     /usr/bin/x11vnc -display :99 -auth "$auth" \
-    -no6 -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0
+    -no6 -localhost -rfbport 5900 -nopw -forever -shared -repeat -wait 5 -defer 0 -noblank -nodpms -nonap
 WRAPPER
 		chmod 0755 "$wrapper"
 		cat >/etc/systemd/system/server-bridge-vnc.service <<'UNIT'

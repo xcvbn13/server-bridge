@@ -78,6 +78,12 @@ func (s *Server) handleWebRTC(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return
 			}
+			if message.Type != "error" && !validWebRTCMessage(message) {
+				continue
+			}
+			if message.Type == "error" && !forwardWebRTCMessage(message) {
+				continue
+			}
 			data, err := json.Marshal(message)
 			if err != nil {
 				return
@@ -152,4 +158,9 @@ func validWebRTCMessage(message proto.WebRTCMessage) bool {
 	default:
 		return false
 	}
+}
+
+// forwardWebRTCMessage relays an agent-originated error message to the browser.
+func forwardWebRTCMessage(message proto.WebRTCMessage) bool {
+	return message.Type == "error" && len(message.Error) > 0 && len(message.Error) <= 4096
 }

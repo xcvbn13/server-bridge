@@ -8,10 +8,13 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"os/user"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
@@ -67,6 +70,7 @@ func runWebRTC(stream net.Conn, br *bufio.Reader, captureMode string) {
 			pc, video, err = newWebRTCPeer(writer)
 			if err != nil {
 				log.Printf("webrtc peer: %v", err)
+				_ = writer.send(proto.WebRTCMessage{Type: "error", Error: "webrtc peer: " + err.Error()})
 				return
 			}
 			for _, candidate := range pending {
@@ -75,21 +79,31 @@ func runWebRTC(stream net.Conn, br *bufio.Reader, captureMode string) {
 			pending = nil
 			if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: message.SDP}); err != nil {
 				log.Printf("webrtc offer: %v", err)
+				_ = writer.send(proto.WebRTCMessage{Type: "error", Error: "webrtc offer: " + err.Error()})
 				return
 			}
 			answer, err := pc.CreateAnswer(nil)
 			if err != nil {
 				log.Printf("webrtc answer: %v", err)
+				_ = writer.send(proto.WebRTCMessage{Type: "error", Error: "webrtc answer: " + err.Error()})
 				return
 			}
 			if err := pc.SetLocalDescription(answer); err != nil {
 				log.Printf("webrtc local description: %v", err)
+				_ = writer.send(proto.WebRTCMessage{Type: "error", Error: "webrtc local description: " + err.Error()})
 				return
 			}
 			if err := writer.send(proto.WebRTCMessage{Type: "answer", SDP: answer.SDP}); err != nil {
 				return
 			}
-			capture = startWebRTCCapture(video, captureMode)
+			capture, err = startWebRTCCapture(video, captureMode, func(reason string) {
+				_ = writer.send(proto.WebRTCMessage{Type: "error", Error: reason})
+			})
+			if err != nil {
+				log.Printf("webrtc capture: %v", err)
+				_ = writer.send(proto.WebRTCMessage{Type: "error", Error: "webrtc capture: " + err.Error()})
+				return
+			}
 		case "candidate":
 			var candidate webrtc.ICECandidateInit
 			if err := json.Unmarshal([]byte(message.Candidate), &candidate); err != nil {
@@ -143,32 +157,26 @@ func newWebRTCPeer(writer *webRTCWriter) (*webrtc.PeerConnection, *webrtc.TrackL
 	return pc, track, nil
 }
 
-func startWebRTCCapture(track *webrtc.TrackLocalStaticRTP, captureMode string) *captureProcess {
-	if captureMode == "none" {
-		log.Printf("webrtc video disabled: capture mode is none")
-		return nil
+func startWebRTCCapture(track *webrtc.TrackLocalStaticRTP, captureMode string, notify func(string)) (*captureProcess, error) {
+	switch captureMode {
+	case "none":
+		return nil, fmt.Errorf("video capture is disabled")
+	case "wayland":
+		return startWaylandCapture(track, notify)
+	default:
+		return startX11Capture(track, notify)
 	}
-	if captureMode == "wayland" {
-		return startWaylandCapture(track)
-	}
-	return startX11Capture(track)
 }
 
-func startX11Capture(track *webrtc.TrackLocalStaticRTP) *captureProcess {
+func startX11Capture(track *webrtc.TrackLocalStaticRTP, notify func(string)) (*captureProcess, error) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
-		log.Printf("webrtc video disabled: ffmpeg not installed")
-		return nil
+		return nil, fmt.Errorf("ffmpeg not installed")
 	}
 	display, auth := discoverX11()
 	if display == "" {
-		log.Printf("webrtc video disabled: X11 display not found")
-		return nil
+		return nil, fmt.Errorf("X11 display not found")
 	}
-	env := os.Environ()
-	env = append(env, "DISPLAY="+display)
-	if auth != "" {
-		env = append(env, "XAUTHORITY="+auth)
-	}
+	env := x11Env(display, auth)
 	size := x11Size(env)
 	return startRTPCapture(track, func(port int) *exec.Cmd {
 		args := []string{"-loglevel", "error", "-f", "x11grab"}
@@ -179,49 +187,63 @@ func startX11Capture(track *webrtc.TrackLocalStaticRTP) *captureProcess {
 		cmd := exec.Command("ffmpeg", args...)
 		cmd.Env = env
 		return cmd
-	})
+	}, notify)
 }
 
-func startWaylandCapture(track *webrtc.TrackLocalStaticRTP) *captureProcess {
+func startWaylandCapture(track *webrtc.TrackLocalStaticRTP, notify func(string)) (*captureProcess, error) {
 	env := discoverWaylandEnv()
 	if _, err := exec.LookPath("wf-recorder"); err == nil && env != nil {
 		return startRTPCapture(track, func(port int) *exec.Cmd {
 			cmd := exec.Command("wf-recorder", "-y", "-r", "30", "-c", "libvpx", "-m", "rtp", "-f", fmt.Sprintf("rtp://127.0.0.1:%d", port))
 			cmd.Env = env
 			return cmd
-		})
+		}, notify)
 	}
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
-		log.Printf("webrtc video disabled: wf-recorder and ffmpeg not installed")
-		return nil
+		return nil, fmt.Errorf("wf-recorder and ffmpeg not installed")
 	}
 	// KMS reads the compositor's scanout, so it also covers GNOME/KDE where
 	// wf-recorder (wlroots) is unavailable. Agent service runs as root.
 	return startRTPCapture(track, func(port int) *exec.Cmd {
 		return exec.Command("ffmpeg", "-loglevel", "error", "-f", "kmsgrab", "-device", "/dev/dri/card0", "-framerate", "30", "-i", "-", "-vf", "hwdownload,format=bgr0", "-an", "-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8", "-f", "rtp", fmt.Sprintf("rtp://127.0.0.1:%d", port))
-	})
+	}, notify)
 }
 
-func startRTPCapture(track *webrtc.TrackLocalStaticRTP, command func(int) *exec.Cmd) *captureProcess {
+func startRTPCapture(track *webrtc.TrackLocalStaticRTP, command func(int) *exec.Cmd, notify func(string)) (*captureProcess, error) {
 	port := freeUDPPort()
 	if port == 0 {
-		log.Printf("webrtc video disabled: no UDP port")
-		return nil
+		return nil, fmt.Errorf("no UDP port available")
 	}
 	conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
 	if err != nil {
-		log.Printf("webrtc video disabled: %v", err)
-		return nil
+		return nil, err
 	}
 	cmd := command(port)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Stderr = os.Stderr
+	log.Printf("webrtc capture: %s", strings.Join(cmd.Args, " "))
 	if err := cmd.Start(); err != nil {
 		_ = conn.Close()
-		log.Printf("webrtc video disabled: %v", err)
-		return nil
+		return nil, err
 	}
 	go readRTP(conn, track)
-	return &captureProcess{Cmd: cmd}
+	process := &captureProcess{Cmd: cmd}
+	go func() {
+		err := cmd.Wait()
+		_ = conn.Close()
+		if err != nil {
+			log.Printf("webrtc capture exited: %v", err)
+			if notify != nil {
+				notify("video capture stopped: " + err.Error())
+			}
+			return
+		}
+		log.Printf("webrtc capture exited")
+		if notify != nil {
+			notify("video capture stopped")
+		}
+	}()
+	return process, nil
 }
 
 type captureProcess struct {
@@ -262,8 +284,62 @@ func freeUDPPort() int {
 }
 
 func discoverX11() (string, string) {
-	data, _ := exec.Command("sh", "-c", "ps -eo args= | grep -E '/Xorg([[:space:]]|$)' | head -n 1").Output()
-	fields := strings.Fields(string(data))
+	envDisplay := os.Getenv("DISPLAY")
+	envAuth := os.Getenv("XAUTHORITY")
+	xorgDisplay, xorgAuth := parseXorgArgs(xorgProcessLine())
+
+	type candidate struct {
+		display string
+		auth    string
+	}
+	var candidates []candidate
+	add := func(display, auth string) {
+		if display == "" {
+			return
+		}
+		if auth == "" {
+			auth = runtimeX11Auth(display)
+		}
+		for _, existing := range candidates {
+			if existing.display == display {
+				return
+			}
+		}
+		candidates = append(candidates, candidate{display: display, auth: auth})
+	}
+	if envDisplay != "" {
+		add(envDisplay, envAuth)
+	}
+	if xorgDisplay != "" {
+		add(xorgDisplay, xorgAuth)
+	}
+	for _, display := range socketDisplays() {
+		auth := envAuth
+		if auth == "" {
+			auth = xorgAuth
+		}
+		add(display, auth)
+	}
+	probe := hasDisplayProbe()
+	for _, c := range candidates {
+		if !liveX11Display(c.display) {
+			continue
+		}
+		if !probe || probeX11Display(c.display, c.auth) {
+			return c.display, c.auth
+		}
+	}
+	if envDisplay != "" {
+		return envDisplay, envAuth
+	}
+	if xorgDisplay != "" {
+		return xorgDisplay, xorgAuth
+	}
+	return "", ""
+}
+
+func parseXorgArgs(line string) (string, string) {
+	fields := strings.Fields(line)
 	display, auth := "", ""
 	for i, field := range fields {
 		if field == "-display" && i+1 < len(fields) {
@@ -273,18 +349,127 @@ func discoverX11() (string, string) {
 			auth = fields[i+1]
 		}
 	}
-	if display == "" {
-		entries, _ := os.ReadDir("/tmp/.X11-unix")
-		for _, entry := range entries {
-			if strings.HasPrefix(entry.Name(), "X") {
-				if _, err := strconv.Atoi(strings.TrimPrefix(entry.Name(), "X")); err == nil {
-					display = ":" + strings.TrimPrefix(entry.Name(), "X")
-					break
-				}
-			}
+	return display, auth
+}
+
+func xorgProcessLine() string {
+	data, _ := exec.Command("sh", "-c", "ps -eo args= | grep -E '/Xorg([[:space:]]|$)' | head -n 1").Output()
+	return strings.TrimSpace(string(data))
+}
+
+func socketDisplays() []string {
+	entries, err := os.ReadDir("/tmp/.X11-unix")
+	if err != nil {
+		return nil
+	}
+	var numbers []int
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasPrefix(name, "X") {
+			continue
+		}
+		n, err := strconv.Atoi(strings.TrimPrefix(name, "X"))
+		if err == nil {
+			numbers = append(numbers, n)
 		}
 	}
-	return display, auth
+	sort.Ints(numbers)
+	displays := make([]string, 0, len(numbers))
+	for _, n := range numbers {
+		displays = append(displays, ":"+strconv.Itoa(n))
+	}
+	return displays
+}
+
+func liveX11Display(display string) bool {
+	number, ok := localX11Number(display)
+	if !ok {
+		return true
+	}
+	socket := "/tmp/.X11-unix/X" + number
+	conn, err := net.DialTimeout("unix", socket, 500*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
+}
+
+func localX11Number(display string) (string, bool) {
+	if !strings.HasPrefix(display, ":") {
+		return "", false
+	}
+	rest := strings.TrimPrefix(display, ":")
+	if dot := strings.IndexByte(rest, '.'); dot >= 0 {
+		rest = rest[:dot]
+	}
+	if rest == "" {
+		return "", false
+	}
+	if _, err := strconv.Atoi(rest); err != nil {
+		return "", false
+	}
+	return rest, true
+}
+
+func runtimeX11Auth(display string) string {
+	if display != ":99" {
+		return ""
+	}
+	data, err := os.ReadFile("/etc/server-bridge/desktop-user")
+	if err != nil {
+		return ""
+	}
+	u, err := user.Lookup(strings.TrimSpace(string(data)))
+	if err != nil {
+		return ""
+	}
+	path := "/run/user/" + u.Uid + "/server-bridge/Xauthority"
+	if _, err := os.Stat(path); err == nil {
+		return path
+	}
+	return ""
+}
+
+func hasDisplayProbe() bool {
+	_, err := exec.LookPath("xdpyinfo")
+	return err == nil
+}
+
+func probeX11Display(display, auth string) bool {
+	cmd := exec.Command("xdpyinfo")
+	cmd.Env = x11Env(display, auth)
+	return cmd.Run() == nil
+}
+
+func x11Env(display, auth string) []string {
+	env := setEnv(os.Environ(), "DISPLAY", display)
+	if auth != "" {
+		return setEnv(env, "XAUTHORITY", auth)
+	}
+	return unsetEnv(env, "XAUTHORITY")
+}
+
+func setEnv(env []string, key, value string) []string {
+	prefix := key + "="
+	out := make([]string, 0, len(env)+1)
+	for _, entry := range env {
+		if !strings.HasPrefix(entry, prefix) {
+			out = append(out, entry)
+		}
+	}
+	return append(out, prefix+value)
+}
+
+func unsetEnv(env []string, key string) []string {
+	prefix := key + "="
+	out := make([]string, 0, len(env))
+	for _, entry := range env {
+		if !strings.HasPrefix(entry, prefix) {
+			out = append(out, entry)
+		}
+	}
+	return out
 }
 
 func x11Size(env []string) string {
@@ -304,10 +489,31 @@ func x11Size(env []string) string {
 }
 
 func discoverWaylandEnv() []string {
-	if os.Getenv("WAYLAND_DISPLAY") == "" {
+	if display := os.Getenv("WAYLAND_DISPLAY"); display != "" {
+		return os.Environ()
+	}
+	users, err := os.ReadDir("/run/user")
+	if err != nil {
 		return nil
 	}
-	return os.Environ()
+	for _, entry := range users {
+		if _, err := strconv.Atoi(entry.Name()); err != nil {
+			continue
+		}
+		dir := "/run/user/" + entry.Name()
+		files, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, file := range files {
+			name := file.Name()
+			if strings.HasPrefix(name, "wayland-") && !strings.HasSuffix(name, ".lock") {
+				env := setEnv(os.Environ(), "XDG_RUNTIME_DIR", dir)
+				return setEnv(env, "WAYLAND_DISPLAY", name)
+			}
+		}
+	}
+	return nil
 }
 
 func readWebRTCLine(br *bufio.Reader) (proto.WebRTCMessage, error) {
