@@ -19,25 +19,54 @@ func TestX11EnvOverridesStaleAuth(t *testing.T) {
 	}
 }
 
+func TestCodecFromOffer(t *testing.T) {
+	offer := "m=video 9 UDP/TLS/RTP/SAVPF 96 102\r\na=rtpmap:102 H264/90000\r\n"
+	if got := codecFromOffer(offer); got != "h264" {
+		t.Fatalf("codec from H264 offer = %q", got)
+	}
+	if got := codecFromOffer("a=rtpmap:96 VP8/90000"); got != "vp8" {
+		t.Fatalf("codec from VP8 offer = %q", got)
+	}
+}
+
 func TestWebRTCQuality(t *testing.T) {
-	if kbps, crf := webRTCQuality(1); kbps != 1600 || crf != 36 {
-		t.Fatalf("quality 1 = %d kbps crf %d", kbps, crf)
+	if kbps, crf := webRTCQuality(1, "h264"); kbps != 2500 || crf != 40 {
+		t.Fatalf("h264 quality 1 = %d kbps crf %d", kbps, crf)
 	}
-	if kbps, crf := webRTCQuality(10); kbps != 8800 || crf != 18 {
-		t.Fatalf("quality 10 = %d kbps crf %d", kbps, crf)
+	if kbps, crf := webRTCQuality(9, "h264"); kbps != 14500 || crf != 16 {
+		t.Fatalf("h264 quality 9 = %d kbps crf %d", kbps, crf)
 	}
-	if kbps, crf := webRTCQuality(99); kbps != 8800 || crf != 18 {
-		t.Fatalf("quality clamp high = %d kbps crf %d", kbps, crf)
+	if kbps, crf := webRTCQuality(10, "h264"); kbps != 16000 || crf != 13 {
+		t.Fatalf("h264 quality 10 = %d kbps crf %d", kbps, crf)
 	}
-	args := vpxEncoderArgs(7)
+	if kbps, crf := webRTCQuality(99, "h264"); kbps != 16000 || crf != 13 {
+		t.Fatalf("h264 quality clamp high = %d kbps crf %d", kbps, crf)
+	}
+	if kbps, crf := webRTCQuality(10, "vp8"); kbps != 8800 || crf != 18 {
+		t.Fatalf("vp8 quality 10 = %d kbps crf %d", kbps, crf)
+	}
+	args := encoderArgs(9, "h264")
 	joined := ""
 	for _, arg := range args {
 		joined += arg + " "
 	}
-	for _, want := range []string{"-c:v libvpx ", "-b:v 6400k ", "-crf 24 "} {
+	for _, want := range []string{"-c:v libx264 ", "-preset superfast ", "-tune zerolatency ", "-crf 16 ", "-maxrate 14500k ", "-bufsize 14500k ", "-x264-params repeat-headers=1 "} {
 		if !contains(joined, want) {
-			t.Fatalf("encoder args %q missing %q", joined, want)
+			t.Fatalf("h264 encoder args %q missing %q", joined, want)
 		}
+	}
+	wf := wfRecorderArgs(9, "h264", 5004)
+	joined = ""
+	for _, arg := range wf {
+		joined += arg + " "
+	}
+	for _, want := range []string{"-c libx264 ", "-p crf=16 ", "-p b=14500k ", "-p maxrate=14500k ", "-p x264-params=repeat-headers=1 ", "-f rtp://127.0.0.1:5004 "} {
+		if !contains(joined, want) {
+			t.Fatalf("wf-recorder args %q missing %q", joined, want)
+		}
+	}
+	if contains(joined, "b:v=") {
+		t.Fatalf("wf-recorder args %q use b:v which avcodec_open2 ignores", joined)
 	}
 }
 
