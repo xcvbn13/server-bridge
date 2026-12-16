@@ -146,7 +146,7 @@ export default function DeviceView() {
       video.playsInline = true
       video.muted = true
       video.tabIndex = 0
-      video.style.cssText = 'width:100%;height:100%;object-fit:contain;display:block;outline:none;user-select:none;touch-action:none'
+      video.style.cssText = 'width:100%;height:100%;object-fit:contain;display:block;outline:none;user-select:none;touch-action:none;cursor:none'
       host.replaceChildren(video)
       videoRef.current = video
 
