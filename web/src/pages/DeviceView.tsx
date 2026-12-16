@@ -8,6 +8,7 @@ export default function DeviceView() {
   const { id } = useParams()
   const [device, setDevice] = useState<Device | null>(null)
   const [status, setStatus] = useState('loading')
+  const [transport, setTransport] = useState<'webrtc' | 'vnc'>('webrtc')
   const [latency, setLatency] = useState<Latency | null>(null)
   const [clipboard, setClipboard] = useState('')
   const [note, setNote] = useState('')
@@ -16,6 +17,9 @@ export default function DeviceView() {
   const [full, setFull] = useState(false)
   const screen = useRef<HTMLDivElement>(null)
   const rfbRef = useRef<any>(null)
+  const peerRef = useRef<RTCPeerConnection | null>(null)
+  const signalRef = useRef<WebSocket | null>(null)
+  const videoRef = useRef<HTMLVideoElement | null>(null)
   const qualityRef = useRef(quality)
   const refreshTimer = useRef<number | undefined>(undefined)
   const scaledRef = useRef(scaled)
@@ -47,45 +51,89 @@ export default function DeviceView() {
   }, [device?.online, id])
 
   useEffect(() => {
-    if (!device?.online || !screen.current) return
+    if (!device?.online || !screen.current || !id) return
     let stopped = false
-    let rfb: any = null
     let timer: ReturnType<typeof setTimeout> | undefined
     const host = screen.current
 
-    const connect = () => {
-      if (stopped) return
-      setStatus('connecting')
+    const fallback = () => {
+      if (stopped || rfbRef.current) return
+      signalRef.current?.close()
+      peerRef.current?.close()
+      signalRef.current = null
+      peerRef.current = null
+      setTransport('vnc')
+      setStatus('WebRTC failed, using VNC fallback')
       const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-      rfb = new RFB(host, `${proto}://${location.host}/api/devices/${id}/vnc`)
+      const rfb: any = new RFB(host, `${proto}://${location.host}/api/devices/${id}/vnc`)
       rfbRef.current = rfb
-      rfb.scaleViewport = true
+      rfb.scaleViewport = scaledRef.current
       rfb.qualityLevel = qualityRef.current - 1
       rfb.compressionLevel = 10 - qualityRef.current
-      rfb.addEventListener('connect', () => {
-        if (stopped) return
-        setStatus('connected')
-        // noVNC may compute the initial scale before the flex container has its
-        // final size, which leaves the canvas invisible until a resize. Force a
-        // fresh scale now that layout is settled.
-        requestAnimationFrame(() => {
-          if (!stopped) rfb.scaleViewport = scaledRef.current
-        })
-      })
+      rfb.addEventListener('connect', () => !stopped && setStatus('VNC connected'))
       rfb.addEventListener('clipboard', (e: any) => setClipboard(e.detail?.text ?? ''))
       rfb.addEventListener('disconnect', () => {
-        if (stopped) return
-        setStatus('reconnecting…')
-        timer = setTimeout(connect, 2000)
+        if (!stopped) {
+          rfbRef.current = null
+          timer = setTimeout(fallback, 2000)
+        }
       })
     }
-    connect()
+
+    const connectWebRTC = async () => {
+      setStatus('connecting WebRTC')
+      const proto = location.protocol === 'https:' ? 'wss' : 'ws'
+      const signal = new WebSocket(`${proto}://${location.host}/api/devices/${id}/webrtc`)
+      signalRef.current = signal
+      const pc = new RTCPeerConnection()
+      peerRef.current = pc
+      const video = document.createElement('video')
+      video.autoplay = true
+      video.playsInline = true
+      video.muted = true
+      video.style.cssText = 'width:100%;height:100%;object-fit:contain;display:block'
+      host.replaceChildren(video)
+      videoRef.current = video
+      pc.ontrack = (event) => {
+        video.srcObject = event.streams[0]
+        setTransport('webrtc')
+        setStatus('WebRTC connected')
+      }
+      pc.onicecandidate = (event) => {
+        if (event.candidate && signal.readyState === WebSocket.OPEN) {
+          signal.send(JSON.stringify({ type: 'candidate', candidate: JSON.stringify(event.candidate) }))
+        }
+      }
+      pc.oniceconnectionstatechange = () => {
+        if (['failed', 'closed', 'disconnected'].includes(pc.iceConnectionState)) fallback()
+      }
+      signal.onmessage = async (event) => {
+        const message = JSON.parse(event.data)
+        if (message.type === 'answer') await pc.setRemoteDescription({ type: 'answer', sdp: message.sdp })
+        if (message.type === 'candidate') await pc.addIceCandidate(JSON.parse(message.candidate))
+      }
+      signal.onerror = () => fallback()
+      signal.onopen = async () => {
+        pc.addTransceiver('video', { direction: 'recvonly' })
+        const offer = await pc.createOffer()
+        await pc.setLocalDescription(offer)
+        signal.send(JSON.stringify({ type: 'offer', sdp: offer.sdp }))
+      }
+      timer = setTimeout(() => {
+        if (!video.srcObject) fallback()
+      }, 5000)
+    }
+    connectWebRTC().catch(fallback)
 
     return () => {
       stopped = true
       if (timer) clearTimeout(timer)
+      signalRef.current?.close()
+      peerRef.current?.close()
+      rfbRef.current?.disconnect()
+      signalRef.current = null
+      peerRef.current = null
       rfbRef.current = null
-      rfb?.disconnect()
     }
   }, [device?.online, id])
 
@@ -217,7 +265,7 @@ export default function DeviceView() {
         </button>
         <Link to={`/devices/${id}/terminal`}>Terminal</Link>
         <Link to={`/devices/${id}/files`}>Files</Link>
-        <span className="muted">{note || status}{latency && ` · server→agent ${latency.server_agent_ms}ms`}</span>
+        <span className="muted">{note || status}{latency && ` · server→agent ${latency.server_agent_ms}ms`}{` · ${transport}`}</span>
       </header>
       <div className="screen" ref={screen} />
     </div>

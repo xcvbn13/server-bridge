@@ -4,7 +4,15 @@ package proto
 // Header is a single JSON line sent as the first bytes of every yamux stream
 // opened by the server, before raw payload bytes.
 type Header struct {
-	Kind string `json:"kind"` // "vnc" | "ssh" | "files"
+	Kind string `json:"kind"` // "vnc" | "ssh" | "files" | "webrtc"
+}
+
+// WebRTCMessage carries signaling data over the authenticated yamux tunnel.
+type WebRTCMessage struct {
+	Type      string `json:"type"`
+	SessionID string `json:"session_id"`
+	SDP       string `json:"sdp,omitempty"`
+	Candidate string `json:"candidate,omitempty"`
 }
 
 // FSRequest is the first JSON line of a "files" stream request.

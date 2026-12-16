@@ -42,6 +42,7 @@ type config struct {
 	Shell        string `json:"shell,omitempty"`
 	FileRoot     string `json:"file_root,omitempty"`
 	TerminalUser string `json:"terminal_user,omitempty"`
+	CaptureMode  string `json:"capture_mode,omitempty"`
 }
 
 type settings struct {
@@ -49,6 +50,7 @@ type settings struct {
 	Shell    string
 	FileRoot string
 	User     string
+	Capture  string
 }
 
 func Run(args []string) {
@@ -62,6 +64,7 @@ func Run(args []string) {
 	shell := fs.String("shell", "", "login shell for the terminal (default /bin/bash)")
 	fileRoot := fs.String("file-root", "", "jail for the file browser (default /)")
 	shellUser := fs.String("shell-user", "", "user to run the terminal as (default: the user who ran the installer, else root)")
+	captureMode := fs.String("capture-mode", "", "desktop capture backend: x11, hybrid, dummy, wayland, none")
 	_ = fs.Parse(args)
 
 	if *token != "" {
@@ -92,6 +95,7 @@ func Run(args []string) {
 		Shell:    pick(*shell, cfg.Shell, "/bin/bash"),
 		FileRoot: pick(*fileRoot, cfg.FileRoot, "/"),
 		User:     pick(*shellUser, cfg.TerminalUser, ""),
+		Capture:  pick(*captureMode, cfg.CaptureMode, "none"),
 	}
 	ctx := context.Background()
 	for {
@@ -226,7 +230,7 @@ func runOnce(ctx context.Context, cfg config, s settings) error {
 	h.Set("X-Device-Secret", cfg.Secret)
 
 	c, _, err := websocket.Dial(ctx, strings.TrimRight(cfg.Server, "/")+"/agent", &websocket.DialOptions{
-		HTTPHeader:     h,
+		HTTPHeader:      h,
 		CompressionMode: websocket.CompressionDisabled,
 	})
 	if err != nil {
@@ -273,6 +277,8 @@ func handleStream(stream net.Conn, s settings) {
 		serveFiles(stream, br, s.FileRoot)
 	case "metrics":
 		writeJSONLine(stream, collectMetrics())
+	case "webrtc":
+		runWebRTC(stream, br, s.Capture)
 	}
 }
 

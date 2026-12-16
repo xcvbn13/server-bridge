@@ -38,9 +38,10 @@ func loadConfig() Config {
 }
 
 type Server struct {
-	store *Store
-	hub   *Hub
-	cfg   Config
+	store  *Store
+	hub    *Hub
+	cfg    Config
+	webRTC *webRTCHub
 }
 
 // Run starts the HTTP server. Blocking.
@@ -53,7 +54,7 @@ func Run() {
 	}
 	defer store.Close()
 
-	s := &Server{store: store, hub: NewHub(), cfg: cfg}
+	s := &Server{store: store, hub: NewHub(), cfg: cfg, webRTC: newWebRTCHub()}
 	if err := s.seedAdmin(ctx); err != nil {
 		log.Fatalf("seed admin: %v", err)
 	}
@@ -100,6 +101,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/devices/{id}/fs/delete", s.requireUser(s.handleFSDelete))
 	mux.HandleFunc("GET /api/devices/{id}/metrics", s.requireUser(s.handleMetrics))
 	mux.HandleFunc("GET /api/devices/{id}/latency", s.requireUser(s.handleLatency))
+	mux.HandleFunc("GET /api/devices/{id}/webrtc", s.requireUser(s.handleWebRTC))
 	mux.HandleFunc("GET /api/devices/{id}/{kind}", s.requireUser(s.handleStream))
 
 	// Static web app with SPA fallback.

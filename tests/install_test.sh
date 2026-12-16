@@ -6,13 +6,13 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 bash -n "$root/install.sh"
-sed -n '/^setup_hybrid()/,/^WRAPPER$/p' "$root/install.sh" |
+sed -n '/^setup_hybrid()/,/^# setup_dummy gives/p' "$root/installer/modes.sh" |
     sed -n '/<<.WRAPPER.$/,/^WRAPPER$/p' | sed '1d;$d' >"$tmp/hybrid.sh"
 bash -n "$tmp/hybrid.sh"
 grep -Fq '/usr/bin/Xvfb :99 -screen 0 1920x1080x24' "$tmp/hybrid.sh"
 grep -Fq '/usr/bin/x-session-manager' "$tmp/hybrid.sh"
 grep -Fq -- '-no6 -localhost -rfbport 5900' "$tmp/hybrid.sh"
-sed -n '/^setup_dummy_output()/,/^XORG$/p' "$root/install.sh" |
+sed -n '/^setup_dummy_output()/,/^XORG$/p' "$root/installer/modes.sh" |
     sed -n '/<<.XORG.$/,/^XORG$/p' | sed '1d;$d' >"$tmp/dummy.conf"
 grep -Fxq '        Modes "1920x1080" "1280x720"' "$tmp/dummy.conf"
 grep -Fxq '        Virtual 1920 1080' "$tmp/dummy.conf"
@@ -20,7 +20,7 @@ if grep -Fq 'Virtual 1920x1080' "$tmp/dummy.conf"; then
     echo "dummy config contains invalid Virtual syntax" >&2
     exit 1
 fi
-sed -n '/^setup_hybrid()/,/^# setup_dummy gives/p' "$root/install.sh" >"$tmp/hybrid-install.sh"
+sed -n '/^setup_hybrid()/,/^# setup_dummy gives/p' "$root/installer/modes.sh" >"$tmp/hybrid-install.sh"
 if grep -Fq 'setup_dummy_output' "$tmp/hybrid-install.sh"; then
     echo "hybrid must not install the dummy Xorg driver" >&2
     exit 1
@@ -32,10 +32,10 @@ grep -Fq 'set_mode "1920x1080" 173.00' "$tmp/force-display.sh"
 grep -Fq 'set_mode "1280x720" 74.50' "$tmp/force-display.sh"
 grep -Fq 'video=HDMI-A-1:1920x1080@60e' "$tmp/force-display.sh"
 grep -Fq '$1 == "HDMI-A-2"' "$tmp/force-display.sh"
-sed -n '/server-bridge-x11vnc.service <<.UNIT.$/,/^UNIT$/p' "$root/install.sh" >"$tmp/x11vnc.unit"
+sed -n '/server-bridge-x11vnc.service <<.UNIT.$/,/^UNIT$/p' "$root/installer/modes.sh" >"$tmp/x11vnc.unit"
 grep -Fqx 'After=display-manager.service' "$tmp/x11vnc.unit"
 grep -Fqx 'WantedBy=graphical.target' "$tmp/x11vnc.unit"
-grep -Fq 'systemctl reenable server-bridge-x11vnc.service' "$root/install.sh"
+grep -Fq 'systemctl reenable server-bridge-x11vnc.service' "$root/installer/modes.sh"
 cat >"$tmp/xrandr" <<'MOCK'
 #!/bin/sh
 if [ "${1:-}" = --query ]; then
