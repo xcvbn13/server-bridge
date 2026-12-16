@@ -19,6 +19,8 @@ if grep -Fq -- '-noblank' "$root/installer/modes.sh"; then
     echo "x11vnc does not support -noblank" >&2
     exit 1
 fi
+grep -Fq 'setup_uinput' "$root/install.sh"
+grep -Fq '/etc/modules-load.d/server-bridge-uinput.conf' "$root/installer/packages.sh"
 sed -n '/^setup_dummy_output()/,/^XORG$/p' "$root/installer/modes.sh" |
     sed -n '/<<.XORG.$/,/^XORG$/p' | sed '1d;$d' >"$tmp/dummy.conf"
 grep -Fxq '        Modes "1920x1080" "1280x720"' "$tmp/dummy.conf"

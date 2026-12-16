@@ -22,6 +22,21 @@ set_key() {
 	fi
 }
 
+# WebRTC mouse/keyboard injection uses /dev/uinput, which works on both X11 and
+# Wayland. Load it now and at boot so the agent does not depend on hotplug.
+setup_uinput() {
+	local conf=/etc/modules-load.d/server-bridge-uinput.conf
+	if [ "$DRY" = 1 ]; then
+		run modprobe uinput
+		echo "+ write $conf"
+		return
+	fi
+	modprobe uinput 2>/dev/null || warn "uinput module unavailable; WebRTC input will fall back to VNC"
+	install -d -m 0755 /etc/modules-load.d
+	printf '%s\n' uinput >"$conf"
+	state_add "file $conf"
+}
+
 capture_packages() {
 	local pkg
 	local pkgs=(ffmpeg)

@@ -83,6 +83,7 @@ ensure_hosts
 . "$MODULE_DIR/modes.sh"
 
 capture_packages
+[ "$MODE" = none ] || setup_uinput
 case "$MODE" in
 hybrid) setup_hybrid ;;
 wayland) setup_wayland ;;

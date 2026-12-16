@@ -4,6 +4,22 @@ import RFB from '@novnc/novnc'
 import { api, type Device, type Latency } from '../api'
 import ThemeToggle from '../components/ThemeToggle'
 
+// Map a browser client coordinate onto the letterboxed remote video frame.
+function remotePoint(video: HTMLVideoElement, clientX: number, clientY: number) {
+  const vw = video.videoWidth
+  const vh = video.videoHeight
+  const rect = video.getBoundingClientRect()
+  if (!vw || !vh || !rect.width || !rect.height) return null
+  const scale = Math.min(rect.width / vw, rect.height / vh)
+  const w = vw * scale
+  const h = vh * scale
+  const left = rect.left + (rect.width - w) / 2
+  const top = rect.top + (rect.height - h) / 2
+  const x = (clientX - left) / w
+  const y = (clientY - top) / h
+  return { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) }
+}
+
 export default function DeviceView() {
   const { id } = useParams()
   const [device, setDevice] = useState<Device | null>(null)
@@ -19,6 +35,9 @@ export default function DeviceView() {
   const rfbRef = useRef<any>(null)
   const peerRef = useRef<RTCPeerConnection | null>(null)
   const signalRef = useRef<WebSocket | null>(null)
+  const inputRef = useRef<RTCDataChannel | null>(null)
+  const pressedKeys = useRef<Set<string>>(new Set())
+  const pressedButtons = useRef<Set<number>>(new Set())
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const qualityRef = useRef(quality)
   const refreshTimer = useRef<number | undefined>(undefined)
@@ -56,11 +75,31 @@ export default function DeviceView() {
     let timer: ReturnType<typeof setTimeout> | undefined
     const host = screen.current
     let connected = false
+    let closingInput = false
+
+    const sendInput = (message: Record<string, unknown>) => {
+      const channel = inputRef.current
+      if (channel?.readyState === 'open') channel.send(JSON.stringify(message))
+    }
+    const releaseInput = () => {
+      for (const code of pressedKeys.current) sendInput({ type: 'key', code, down: false })
+      for (const button of pressedButtons.current) sendInput({ type: 'button', button, down: false })
+      pressedKeys.current.clear()
+      pressedButtons.current.clear()
+    }
+    const closeInput = () => {
+      closingInput = true
+      releaseInput()
+      inputRef.current?.close()
+      inputRef.current = null
+    }
+    window.addEventListener('blur', releaseInput)
 
     const fallback = (reason = 'WebRTC failed, using VNC fallback') => {
       if (stopped || rfbRef.current) return
       connected = false
       if (timer) clearTimeout(timer)
+      closeInput()
       signalRef.current?.close()
       peerRef.current?.close()
       signalRef.current = null
@@ -76,7 +115,11 @@ export default function DeviceView() {
       rfb.scaleViewport = scaledRef.current
       rfb.qualityLevel = qualityRef.current - 1
       rfb.compressionLevel = 10 - qualityRef.current
-      rfb.addEventListener('connect', () => !stopped && setStatus('VNC connected'))
+      rfb.addEventListener('connect', () => {
+        if (stopped) return
+        setStatus('VNC connected')
+        rfb.focus?.()
+      })
       rfb.addEventListener('clipboard', (e: any) => setClipboard(e.detail?.text ?? ''))
       rfb.addEventListener('disconnect', () => {
         if (!stopped) {
@@ -97,9 +140,110 @@ export default function DeviceView() {
       video.autoplay = true
       video.playsInline = true
       video.muted = true
-      video.style.cssText = 'width:100%;height:100%;object-fit:contain;display:block'
+      video.tabIndex = 0
+      video.style.cssText = 'width:100%;height:100%;object-fit:contain;display:block;outline:none;user-select:none;touch-action:none'
       host.replaceChildren(video)
       videoRef.current = video
+
+      const channel = pc.createDataChannel('input', { ordered: true })
+      inputRef.current = channel
+      channel.onmessage = (event) => {
+        try {
+          const message = JSON.parse(String(event.data))
+          if (message?.type === 'error') {
+            fallback(`WebRTC input failed: ${message.error || 'unknown error'} — using VNC fallback`)
+          }
+        } catch {
+          /* ignore malformed agent message */
+        }
+      }
+      channel.onclose = () => {
+        if (!closingInput && !stopped && !rfbRef.current) fallback('WebRTC input closed, using VNC fallback')
+      }
+
+      let lastMove = 0
+      const sendMove = (clientX: number, clientY: number, force = false) => {
+        const point = remotePoint(video, clientX, clientY)
+        if (!point) return
+        const now = performance.now()
+        if (!force && now - lastMove < 10) return
+        lastMove = now
+        sendInput({ type: 'move', x: point.x, y: point.y })
+      }
+      video.addEventListener('pointerdown', (e) => {
+        if ((e.pointerType === 'touch' && !e.isPrimary) || e.button < 0 || e.button > 4) return
+        e.preventDefault()
+        video.focus({ preventScroll: true })
+        try {
+          video.setPointerCapture(e.pointerId)
+        } catch {
+          /* pointer capture unavailable */
+        }
+        sendMove(e.clientX, e.clientY, true)
+        pressedButtons.current.add(e.button)
+        sendInput({ type: 'button', button: e.button, down: true })
+      })
+      video.addEventListener('pointermove', (e) => sendMove(e.clientX, e.clientY))
+      video.addEventListener('pointerup', (e) => {
+        if (e.pointerType === 'touch' && !e.isPrimary) return
+        e.preventDefault()
+        if (pressedButtons.current.delete(e.button)) {
+          sendInput({ type: 'button', button: e.button, down: false })
+        }
+      })
+      video.addEventListener('pointercancel', () => {
+        releaseInput()
+      })
+      video.addEventListener('contextmenu', (e) => e.preventDefault())
+      let wheelX = 0
+      let wheelY = 0
+      video.addEventListener(
+        'wheel',
+        (e) => {
+          e.preventDefault()
+          sendMove(e.clientX, e.clientY, true)
+          let dx = e.deltaX
+          let dy = e.deltaY
+          if (e.deltaMode === 1) {
+            /* lines: one notch each */
+          } else if (e.deltaMode === 2) {
+            dx *= 10
+            dy *= 10
+          } else {
+            dx /= 100
+            dy /= 100
+          }
+          wheelX += dx
+          wheelY -= dy
+          const sx = Math.trunc(wheelX)
+          const sy = Math.trunc(wheelY)
+          if (!sx && !sy) return
+          wheelX -= sx
+          wheelY -= sy
+          sendInput({
+            type: 'wheel',
+            dx: Math.max(-100, Math.min(100, sx)),
+            dy: Math.max(-100, Math.min(100, sy)),
+          })
+        },
+        { passive: false },
+      )
+      video.addEventListener('keydown', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        if (!e.code) return
+        if (e.repeat || pressedKeys.current.has(e.code)) return
+        pressedKeys.current.add(e.code)
+        sendInput({ type: 'key', code: e.code, down: true })
+      })
+      video.addEventListener('keyup', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        if (!pressedKeys.current.delete(e.code)) return
+        sendInput({ type: 'key', code: e.code, down: false })
+      })
+      video.addEventListener('blur', releaseInput)
+
       const markConnected = () => {
         if (stopped || connected || rfbRef.current) return
         if (video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) return
@@ -107,6 +251,7 @@ export default function DeviceView() {
         if (timer) clearTimeout(timer)
         setTransport('webrtc')
         setStatus('WebRTC connected')
+        video.focus({ preventScroll: true })
       }
       video.addEventListener('loadeddata', markConnected)
       video.addEventListener('resize', markConnected)
@@ -150,6 +295,10 @@ export default function DeviceView() {
     return () => {
       stopped = true
       if (timer) clearTimeout(timer)
+      window.removeEventListener('blur', releaseInput)
+      releaseInput()
+      inputRef.current?.close()
+      inputRef.current = null
       videoRef.current?.pause()
       videoRef.current = null
       signalRef.current?.close()
@@ -177,6 +326,8 @@ export default function DeviceView() {
         kb?.lock?.().catch(() => {})
         window.addEventListener('keydown', blockLocal, true)
         window.addEventListener('keyup', blockLocal, true)
+        if (videoRef.current) videoRef.current.focus({ preventScroll: true })
+        else rfbRef.current?.focus?.()
       } else {
         kb?.unlock?.()
         window.removeEventListener('keydown', blockLocal, true)

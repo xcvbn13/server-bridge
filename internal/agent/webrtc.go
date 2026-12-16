@@ -3,6 +3,7 @@ package agent
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -47,6 +48,7 @@ func runWebRTC(stream net.Conn, br *bufio.Reader, captureMode string) {
 	var pending []webrtc.ICECandidateInit
 	var capture *captureProcess
 	defer func() {
+		desktopInput.ReleaseAll()
 		if capture != nil {
 			_ = capture.Kill()
 		}
@@ -148,12 +150,20 @@ func newWebRTCPeer(writer *webRTCWriter) (*webrtc.PeerConnection, *webrtc.TrackL
 		}
 	})
 	pc.OnDataChannel(func(channel *webrtc.DataChannel) {
+		channel.OnClose(func() {
+			desktopInput.ReleaseAll()
+		})
 		channel.OnMessage(func(message webrtc.DataChannelMessage) {
 			if err := handleWebRTCInput(channel, message.Data); err != nil {
 				log.Printf("webrtc input: %v", err)
+				if errors.Is(err, errInputBackend) {
+					data, _ := json.Marshal(map[string]string{"type": "error", "error": err.Error()})
+					_ = channel.SendText(string(data))
+				}
 			}
 		})
 	})
+	go desktopInput.warm()
 	return pc, track, nil
 }
 
@@ -531,20 +541,4 @@ func readWebRTCLine(br *bufio.Reader) (proto.WebRTCMessage, error) {
 		return message, fmt.Errorf("signaling message too large")
 	}
 	return message, json.Unmarshal(line, &message)
-}
-
-func handleWebRTCInput(channel *webrtc.DataChannel, data []byte) error {
-	if len(data) > 4096 {
-		return fmt.Errorf("input message too large")
-	}
-	var message struct {
-		Type string `json:"type"`
-	}
-	if err := json.Unmarshal(data, &message); err != nil {
-		return err
-	}
-	if message.Type == "ping" {
-		return channel.SendText(`{"type":"pong"}`)
-	}
-	return fmt.Errorf("unsupported input event %q", message.Type)
 }
