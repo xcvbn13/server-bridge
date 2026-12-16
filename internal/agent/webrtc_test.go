@@ -19,6 +19,37 @@ func TestX11EnvOverridesStaleAuth(t *testing.T) {
 	}
 }
 
+func TestWebRTCQuality(t *testing.T) {
+	if kbps, crf := webRTCQuality(1); kbps != 1600 || crf != 36 {
+		t.Fatalf("quality 1 = %d kbps crf %d", kbps, crf)
+	}
+	if kbps, crf := webRTCQuality(10); kbps != 8800 || crf != 18 {
+		t.Fatalf("quality 10 = %d kbps crf %d", kbps, crf)
+	}
+	if kbps, crf := webRTCQuality(99); kbps != 8800 || crf != 18 {
+		t.Fatalf("quality clamp high = %d kbps crf %d", kbps, crf)
+	}
+	args := vpxEncoderArgs(7)
+	joined := ""
+	for _, arg := range args {
+		joined += arg + " "
+	}
+	for _, want := range []string{"-c:v libvpx ", "-b:v 6400k ", "-crf 24 "} {
+		if !contains(joined, want) {
+			t.Fatalf("encoder args %q missing %q", joined, want)
+		}
+	}
+}
+
+func contains(s, sub string) bool {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return true
+		}
+	}
+	return false
+}
+
 func TestCaptureModeAutoIsNotDisabled(t *testing.T) {
 	pick := func(flagVal, cfgVal, def string) string {
 		if flagVal != "" {

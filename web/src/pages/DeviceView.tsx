@@ -36,6 +36,8 @@ export default function DeviceView() {
   const peerRef = useRef<RTCPeerConnection | null>(null)
   const signalRef = useRef<WebSocket | null>(null)
   const inputRef = useRef<RTCDataChannel | null>(null)
+  const sendSignalRef = useRef<((message: Record<string, unknown>) => void) | null>(null)
+  const qualityTimer = useRef<number | undefined>(undefined)
   const pressedKeys = useRef<Set<string>>(new Set())
   const pressedButtons = useRef<Set<number>>(new Set())
   const videoRef = useRef<HTMLVideoElement | null>(null)
@@ -134,6 +136,9 @@ export default function DeviceView() {
       const proto = location.protocol === 'https:' ? 'wss' : 'ws'
       const signal = new WebSocket(`${proto}://${location.host}/api/devices/${id}/webrtc`)
       signalRef.current = signal
+      sendSignalRef.current = (message) => {
+        if (signal.readyState === WebSocket.OPEN) signal.send(JSON.stringify(message))
+      }
       const pc = new RTCPeerConnection()
       peerRef.current = pc
       const video = document.createElement('video')
@@ -284,6 +289,7 @@ export default function DeviceView() {
       }
       signal.onopen = async () => {
         pc.addTransceiver('video', { direction: 'recvonly' })
+        sendSignalRef.current?.({ type: 'quality', quality: qualityRef.current })
         const offer = await pc.createOffer()
         await pc.setLocalDescription(offer)
         signal.send(JSON.stringify({ type: 'offer', sdp: offer.sdp }))
@@ -304,6 +310,7 @@ export default function DeviceView() {
       signalRef.current?.close()
       peerRef.current?.close()
       rfbRef.current?.disconnect()
+      sendSignalRef.current = null
       signalRef.current = null
       peerRef.current = null
       rfbRef.current = null
@@ -358,12 +365,19 @@ export default function DeviceView() {
   }
 
   useEffect(() => {
-    return () => window.clearTimeout(refreshTimer.current)
+    return () => {
+      window.clearTimeout(refreshTimer.current)
+      window.clearTimeout(qualityTimer.current)
+    }
   }, [])
 
   function applyQuality(q: number) {
     setQuality(q)
     qualityRef.current = q
+    if (transport === 'webrtc') {
+      window.clearTimeout(qualityTimer.current)
+      qualityTimer.current = window.setTimeout(() => sendSignalRef.current?.({ type: 'quality', quality: q }), 150)
+    }
     const rfb = rfbRef.current
     if (rfb) {
       rfb.qualityLevel = q - 1

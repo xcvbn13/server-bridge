@@ -153,6 +153,8 @@ func validWebRTCMessage(message proto.WebRTCMessage) bool {
 		return len(message.SDP) > 0
 	case "candidate":
 		return len(message.Candidate) > 0
+	case "quality":
+		return message.Quality >= 1 && message.Quality <= 10
 	case "close":
 		return true
 	default:
