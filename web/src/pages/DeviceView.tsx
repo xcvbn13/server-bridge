@@ -4,6 +4,12 @@ import RFB from '@novnc/novnc'
 import { api, type Device, type Latency } from '../api'
 import ThemeToggle from '../components/ThemeToggle'
 
+type DesktopTransport = 'vnc' | 'webrtc'
+
+// Primary transport switch. Set to 'webrtc' to restore WebRTC-first playback;
+// the other transport is used as fallback.
+const PRIMARY_TRANSPORT: DesktopTransport = 'vnc'
+
 // Map a browser client coordinate onto the letterboxed remote video frame.
 function remotePoint(video: HTMLVideoElement, clientX: number, clientY: number) {
   const vw = video.videoWidth
@@ -24,7 +30,7 @@ export default function DeviceView() {
   const { id } = useParams()
   const [device, setDevice] = useState<Device | null>(null)
   const [status, setStatus] = useState('loading')
-  const [transport, setTransport] = useState<'webrtc' | 'vnc'>('webrtc')
+  const [transport, setTransport] = useState<DesktopTransport>(PRIMARY_TRANSPORT)
   const [latency, setLatency] = useState<Latency | null>(null)
   const [clipboard, setClipboard] = useState('')
   const [note, setNote] = useState('')
@@ -75,9 +81,10 @@ export default function DeviceView() {
     if (!device?.online || !screen.current || !id) return
     let stopped = false
     let timer: ReturnType<typeof setTimeout> | undefined
-    const host = screen.current
     let connected = false
     let closingInput = false
+    let vncAttempts = 0
+    const host = screen.current
 
     const sendInput = (message: Record<string, unknown>) => {
       const channel = inputRef.current
@@ -95,44 +102,107 @@ export default function DeviceView() {
       inputRef.current?.close()
       inputRef.current = null
     }
+    const clearTimer = () => {
+      if (timer) {
+        clearTimeout(timer)
+        timer = undefined
+      }
+    }
     window.addEventListener('blur', releaseInput)
 
-    const fallback = (reason = 'WebRTC failed, using VNC fallback') => {
-      if (stopped || rfbRef.current) return
-      connected = false
-      if (timer) clearTimeout(timer)
+    const teardown = () => {
+      clearTimer()
       closeInput()
-      signalRef.current?.close()
-      peerRef.current?.close()
-      signalRef.current = null
-      peerRef.current = null
+      const rfb = rfbRef.current
+      rfbRef.current = null
+      rfb?.disconnect()
       videoRef.current?.pause()
       videoRef.current = null
+      signalRef.current?.close()
+      signalRef.current = null
+      peerRef.current?.close()
+      peerRef.current = null
+      sendSignalRef.current = null
       host.replaceChildren()
+      connected = false
+    }
+
+    const connectTransport = (kind: DesktopTransport, reason = '', isFallback = false) => {
+      if (stopped) return
+      teardown()
+      if (kind === 'webrtc') {
+        connectWebRTC(reason).catch((e) => {
+          if (stopped) return
+          connectTransport('vnc', `WebRTC failed: ${(e as Error).message} — using VNC fallback`, true)
+        })
+      } else {
+        connectVNC(reason, isFallback)
+      }
+    }
+
+    const connectVNC = (reason = '', isFallback = false) => {
+      if (stopped) return
+      clearTimer()
+      connected = false
       setTransport('vnc')
-      setStatus(reason)
+      setStatus(reason || 'connecting VNC')
+      host.replaceChildren()
       const proto = location.protocol === 'https:' ? 'wss' : 'ws'
       const rfb: any = new RFB(host, `${proto}://${location.host}/api/devices/${id}/vnc`)
       rfbRef.current = rfb
+      let opened = false
       rfb.scaleViewport = scaledRef.current
       rfb.qualityLevel = qualityRef.current - 1
       rfb.compressionLevel = 10 - qualityRef.current
       rfb.addEventListener('connect', () => {
-        if (stopped) return
+        if (stopped || rfbRef.current !== rfb) return
+        opened = true
+        connected = true
+        vncAttempts = 0
+        clearTimer()
+        setTransport('vnc')
         setStatus('VNC connected')
+        requestAnimationFrame(() => {
+          if (!stopped && rfbRef.current === rfb) rfb.scaleViewport = scaledRef.current
+        })
         rfb.focus?.()
       })
       rfb.addEventListener('clipboard', (e: any) => setClipboard(e.detail?.text ?? ''))
-      rfb.addEventListener('disconnect', () => {
-        if (!stopped) {
-          rfbRef.current = null
-          timer = setTimeout(fallback, 2000)
+      const handleDisconnect = (label: string) => {
+        if (stopped || rfbRef.current !== rfb) return
+        rfbRef.current = null
+        connected = false
+        clearTimer()
+        if (!opened && !isFallback && PRIMARY_TRANSPORT === 'vnc') {
+          vncAttempts++
+          if (vncAttempts >= 2) {
+            vncAttempts = 0
+            connectTransport('webrtc', 'VNC unavailable, using WebRTC fallback', true)
+            return
+          }
         }
+        timer = setTimeout(() => connectVNC(label && !opened ? label : '', isFallback), 2000)
+      }
+      rfb.addEventListener('disconnect', (e: any) => {
+        handleDisconnect(e.detail?.clean ? '' : 'VNC disconnected')
       })
+      timer = setTimeout(() => {
+        if (stopped || rfbRef.current !== rfb || opened) return
+        handleDisconnect('VNC connect timeout')
+        try {
+          rfb.disconnect()
+        } catch {
+          /* already closed */
+        }
+      }, 8000)
     }
 
-    const connectWebRTC = async () => {
-      setStatus('connecting WebRTC')
+    const connectWebRTC = async (reason = '') => {
+      if (stopped) return
+      clearTimer()
+      closingInput = false
+      connected = false
+      setStatus(reason || 'connecting WebRTC')
       const proto = location.protocol === 'https:' ? 'wss' : 'ws'
       const signal = new WebSocket(`${proto}://${location.host}/api/devices/${id}/webrtc`)
       signalRef.current = signal
@@ -150,6 +220,11 @@ export default function DeviceView() {
       host.replaceChildren(video)
       videoRef.current = video
 
+      const fallback = (why = 'WebRTC failed, using VNC fallback') => {
+        if (stopped || peerRef.current !== pc) return
+        connectTransport('vnc', why, true)
+      }
+
       const channel = pc.createDataChannel('input', { ordered: true })
       inputRef.current = channel
       channel.onmessage = (event) => {
@@ -163,7 +238,9 @@ export default function DeviceView() {
         }
       }
       channel.onclose = () => {
-        if (!closingInput && !stopped && !rfbRef.current) fallback('WebRTC input closed, using VNC fallback')
+        if (!closingInput && !stopped && !rfbRef.current && peerRef.current === pc) {
+          fallback('WebRTC input closed, using VNC fallback')
+        }
       }
 
       let lastMove = 0
@@ -250,10 +327,10 @@ export default function DeviceView() {
       video.addEventListener('blur', releaseInput)
 
       const markConnected = () => {
-        if (stopped || connected || rfbRef.current) return
+        if (stopped || connected || rfbRef.current || peerRef.current !== pc) return
         if (video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) return
         connected = true
-        if (timer) clearTimeout(timer)
+        clearTimer()
         setTransport('webrtc')
         setStatus('WebRTC connected')
         video.focus({ preventScroll: true })
@@ -261,13 +338,14 @@ export default function DeviceView() {
       video.addEventListener('loadeddata', markConnected)
       video.addEventListener('resize', markConnected)
       pc.ontrack = (event) => {
+        if (peerRef.current !== pc) return
         video.srcObject = event.streams[0]
         video.play().catch(() => {})
-        if (timer) clearTimeout(timer)
+        clearTimer()
         timer = setTimeout(() => fallback('WebRTC has no video frames, using VNC fallback'), 5000)
       }
       pc.onicecandidate = (event) => {
-        if (event.candidate && signal.readyState === WebSocket.OPEN) {
+        if (peerRef.current === pc && event.candidate && signal.readyState === WebSocket.OPEN) {
           signal.send(JSON.stringify({ type: 'candidate', candidate: JSON.stringify(event.candidate) }))
         }
       }
@@ -275,6 +353,7 @@ export default function DeviceView() {
         if (['failed', 'closed', 'disconnected'].includes(pc.iceConnectionState)) fallback()
       }
       signal.onmessage = async (event) => {
+        if (stopped || signalRef.current !== signal) return
         const message = JSON.parse(event.data)
         if (message.type === 'error') {
           fallback(`WebRTC failed: ${message.error} — using VNC fallback`)
@@ -285,9 +364,10 @@ export default function DeviceView() {
       }
       signal.onerror = () => fallback()
       signal.onclose = () => {
-        if (!connected) fallback()
+        if (signalRef.current === signal && !connected) fallback()
       }
       signal.onopen = async () => {
+        if (stopped || signalRef.current !== signal) return
         pc.addTransceiver('video', { direction: 'recvonly' })
         sendSignalRef.current?.({ type: 'quality', quality: qualityRef.current })
         const offer = await pc.createOffer()
@@ -296,24 +376,13 @@ export default function DeviceView() {
       }
       timer = setTimeout(() => fallback(), 5000)
     }
-    connectWebRTC().catch(fallback)
+
+    connectTransport(PRIMARY_TRANSPORT)
 
     return () => {
       stopped = true
-      if (timer) clearTimeout(timer)
       window.removeEventListener('blur', releaseInput)
-      releaseInput()
-      inputRef.current?.close()
-      inputRef.current = null
-      videoRef.current?.pause()
-      videoRef.current = null
-      signalRef.current?.close()
-      peerRef.current?.close()
-      rfbRef.current?.disconnect()
-      sendSignalRef.current = null
-      signalRef.current = null
-      peerRef.current = null
-      rfbRef.current = null
+      teardown()
     }
   }, [device?.online, id])
 
