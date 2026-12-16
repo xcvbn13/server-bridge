@@ -66,7 +66,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	if body.Role == "" {
 		body.Role = "user"
 	}
-	if body.Role != "admin" && body.Role != "user" {
+	if !validRole(body.Role) {
 		writeError(w, http.StatusBadRequest, "role must be admin or user")
 		return
 	}
@@ -84,6 +84,67 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"id": u.ID, "username": u.Username, "role": u.Role})
+}
+
+func validRole(role string) bool { return role == "admin" || role == "user" }
+
+// demotesLastAdmin reports whether changing targetRole to newRole would remove
+// the only remaining administrator.
+func demotesLastAdmin(targetRole, newRole string, adminCount int) bool {
+	return targetRole == "admin" && newRole != "admin" && adminCount <= 1
+}
+
+func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Username string `json:"username"`
+		Role     string `json:"role"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	body.Username = strings.TrimSpace(body.Username)
+	if !validUsername(body.Username) {
+		writeError(w, http.StatusBadRequest, "username: 3-32 chars, letters/digits/._- only")
+		return
+	}
+	if !validRole(body.Role) {
+		writeError(w, http.StatusBadRequest, "role must be admin or user")
+		return
+	}
+	id := r.PathValue("id")
+	target, err := s.store.UserByID(r.Context(), id)
+	if errors.Is(err, ErrNotFound) {
+		writeError(w, http.StatusNotFound, "user not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "db error")
+		return
+	}
+	if target.Role == "admin" && body.Role != "admin" {
+		n, err := s.store.CountAdmins(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "db error")
+			return
+		}
+		if demotesLastAdmin(target.Role, body.Role, n) {
+			writeError(w, http.StatusBadRequest, "cannot demote the last admin")
+			return
+		}
+	}
+	if err := s.store.UpdateUser(r.Context(), id, body.Username, body.Role); err != nil {
+		if isUniqueViolation(err) {
+			writeError(w, http.StatusBadRequest, "username already taken")
+			return
+		}
+		if errors.Is(err, ErrNotFound) {
+			writeError(w, http.StatusNotFound, "user not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "db error")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": id, "username": body.Username, "role": body.Role})
 }
 
 func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {

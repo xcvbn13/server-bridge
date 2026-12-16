@@ -9,6 +9,9 @@ export default function Users({ user, onLogout }: { user: User; onLogout: () => 
   const [role, setRole] = useState('user')
   const [err, setErr] = useState('')
   const [msg, setMsg] = useState('')
+  const [editing, setEditing] = useState<string | null>(null)
+  const [editUsername, setEditUsername] = useState('')
+  const [editRole, setEditRole] = useState('user')
 
   const load = useCallback(() => {
     api<User[]>('/api/users')
@@ -28,6 +31,35 @@ export default function Users({ user, onLogout }: { user: User; onLogout: () => 
       setPassword('')
       setRole('user')
       setMsg('Account created')
+      load()
+    } catch (e) {
+      setErr((e as Error).message)
+    }
+  }
+
+  function startEdit(u: User) {
+    setErr('')
+    setMsg('')
+    setEditing(u.id)
+    setEditUsername(u.username)
+    setEditRole(u.role)
+  }
+
+  async function saveEdit(e: FormEvent, u: User) {
+    e.preventDefault()
+    setErr('')
+    setMsg('')
+    try {
+      await api(`/api/users/${u.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ username: editUsername, role: editRole }),
+      })
+      if (u.id === user.id) {
+        window.location.assign('/')
+        return
+      }
+      setMsg(`Updated ${editUsername}`)
+      setEditing(null)
       load()
     } catch (e) {
       setErr((e as Error).message)
@@ -81,17 +113,36 @@ export default function Users({ user, onLogout }: { user: User; onLogout: () => 
       <div className="grid">
         {users.map((u) => (
           <div key={u.id} className="card">
-            <div className="row">
-              <strong>{u.username}</strong>
-              <div className="spacer" />
-              <span className="muted">{u.role}</span>
-            </div>
-            <div className="row">
-              <button className="ghost" onClick={() => resetPassword(u)}>Reset password</button>
-              {u.id !== user.id && (
-                <button className="ghost danger" onClick={() => remove(u)}>Delete</button>
-              )}
-            </div>
+            {editing === u.id ? (
+              <form onSubmit={(e) => saveEdit(e, u)}>
+                <div className="row">
+                  <input aria-label="Username" value={editUsername} onChange={(e) => setEditUsername(e.target.value)} />
+                  <select aria-label="Role" value={editRole} onChange={(e) => setEditRole(e.target.value)}>
+                    <option value="user">user</option>
+                    <option value="admin">admin</option>
+                  </select>
+                </div>
+                <div className="row">
+                  <button type="submit">Save</button>
+                  <button type="button" className="ghost" onClick={() => setEditing(null)}>Cancel</button>
+                </div>
+              </form>
+            ) : (
+              <>
+                <div className="row">
+                  <strong>{u.username}</strong>
+                  <div className="spacer" />
+                  <span className="muted">{u.role}</span>
+                </div>
+                <div className="row">
+                  <button className="ghost" onClick={() => startEdit(u)}>Edit</button>
+                  <button className="ghost" onClick={() => resetPassword(u)}>Reset password</button>
+                  {u.id !== user.id && (
+                    <button className="ghost danger" onClick={() => remove(u)}>Delete</button>
+                  )}
+                </div>
+              </>
+            )}
           </div>
         ))}
       </div>
