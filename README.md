@@ -261,6 +261,7 @@ Server environment variables:
 | `ADMIN_USERNAME` | empty | Initial administrator username. Used only when no users exist. |
 | `ADMIN_PASSWORD` | empty | Initial administrator password; minimum 8 characters. |
 | `MAX_UPLOAD_MB` | `75` | Maximum size of one file upload. Set to `0` to disable the application limit. |
+| `APP_VERSION` | `v0.3.0-11 [show app version from ENV]` | Version text shown in the web UI. Change `APP_VERSION` in `deploy/.env`, then run `docker compose up -d` to apply without rebuilding. |
 
 ## Build and develop
 

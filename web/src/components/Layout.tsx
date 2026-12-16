@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, type User } from '../api'
 import ThemeToggle from './ThemeToggle'
+import Version from './Version'
 
 export default function Layout({ children, user, onLogout }: { children: ReactNode; user?: User; onLogout?: () => void }) {
   const nav = useNavigate()
@@ -21,6 +22,7 @@ export default function Layout({ children, user, onLogout }: { children: ReactNo
         {user?.role === 'admin' && <Link to="/users">Users</Link>}
         <div className="spacer" />
         <ThemeToggle />
+        <Version />
         {user && <span className="muted">{user.username}</span>}
         {onLogout && (
           <button className="ghost" onClick={logout}>

@@ -166,6 +166,8 @@ button.copy { white-space: nowrap; align-self: stretch; }
   margin: 8px 0;
 }
 .muted { color: var(--muted); }
+.version { font-size: 11px; line-height: 1.2; color: var(--muted); white-space: nowrap; }
+.auth .version { align-self: center; text-align: center; white-space: normal; }
 .success {
   color: var(--ok);
   background: var(--ok-bg);

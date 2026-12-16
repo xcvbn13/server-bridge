@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import { Terminal as XTerm } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import ThemeToggle from '../components/ThemeToggle'
+import Version from '../components/Version'
 
 export default function Terminal() {
   const { id } = useParams()
@@ -46,6 +47,7 @@ export default function Terminal() {
       <header className="bar">
         <Link to={`/devices/${id}`}>← Back</Link>
         <strong>Terminal</strong>
+        <Version />
         <div className="spacer" />
         <ThemeToggle />
         <Link to={`/devices/${id}/files`}>Files</Link>

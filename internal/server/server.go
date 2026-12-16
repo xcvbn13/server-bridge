@@ -17,6 +17,7 @@ type Config struct {
 	Addr              string
 	DatabaseURL       string
 	WebDir            string
+	Version           string
 	SecureCookies     bool
 	AllowRegistration bool
 	AdminUsername     string
@@ -24,11 +25,14 @@ type Config struct {
 	MaxUploadMB       int64
 }
 
+const defaultVersion = "v0.3.0-11 [show app version from ENV]"
+
 func loadConfig() Config {
 	return Config{
 		Addr:              env("ADDR", ":8080"),
 		DatabaseURL:       env("DATABASE_URL", "postgres://server-bridge:server-bridge@localhost:5432/server-bridge?sslmode=disable"),
 		WebDir:            env("WEB_DIR", "web/dist"),
+		Version:           env("APP_VERSION", defaultVersion),
 		SecureCookies:     envBool("SECURE_COOKIES", true),
 		AllowRegistration: envBool("ALLOW_REGISTRATION", false),
 		AdminUsername:     env("ADMIN_USERNAME", ""),
@@ -68,6 +72,7 @@ func Run() {
 }
 
 func (s *Server) routes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/version", s.handleVersion)
 	mux.HandleFunc("POST /api/auth/register", s.handleRegister)
 	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
@@ -108,6 +113,10 @@ func (s *Server) routes(mux *http.ServeMux) {
 
 	// Static web app with SPA fallback.
 	mux.Handle("GET /", spaHandler(s.cfg.WebDir))
+}
+
+func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"version": s.cfg.Version})
 }
 
 func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {

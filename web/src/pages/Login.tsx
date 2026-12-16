@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, type User } from '../api'
 import ThemeToggle from '../components/ThemeToggle'
+import Version from '../components/Version'
 
 export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
   const [username, setUsername] = useState('')
@@ -39,6 +40,7 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
           Registration is closed. To create an account, please contact{' '}
           <a href="mailto:imamyabunaiya13@gmail.com">imamyabunaiya13@gmail.com</a>.
         </p>
+        <Version />
       </form>
     </div>
   )

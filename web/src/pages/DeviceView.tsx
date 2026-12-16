@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import RFB from '@novnc/novnc'
 import { api, type Device, type Latency } from '../api'
 import ThemeToggle from '../components/ThemeToggle'
+import Version from '../components/Version'
 
 type DesktopTransport = 'vnc' | 'webrtc'
 
@@ -499,6 +500,7 @@ export default function DeviceView() {
       <header className="bar">
         <Link to="/">← Back</Link>
         <strong>{device?.name ?? 'Device'}</strong>
+        <Version />
         <div className="spacer" />
         <ThemeToggle />
         <button className="ghost" onClick={toggleScale} title="Scale remote screen to fit">
