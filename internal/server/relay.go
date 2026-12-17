@@ -151,6 +151,27 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 // pipeTerminal copies raw terminal bytes both ways. Input may arrive as text or
 // binary frames; both are forwarded verbatim to the device PTY.
 func pipeTerminal(ctx context.Context, c *websocket.Conn, stream net.Conn) {
+	// Keep idle terminal WebSockets alive through proxies with short idle
+	// timeouts (Cloudflare drops idle WebSockets after ~100s).
+	go func() {
+		ticker := time.NewTicker(20 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				pingCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				err := c.Ping(pingCtx)
+				cancel()
+				if err != nil {
+					_ = c.CloseNow()
+					stream.Close()
+					return
+				}
+			}
+		}
+	}()
 	go func() {
 		buf := make([]byte, 32*1024)
 		for {
