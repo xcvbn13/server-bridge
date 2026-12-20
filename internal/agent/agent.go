@@ -23,6 +23,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -272,7 +273,9 @@ func handleStream(stream net.Conn, s settings) {
 	case "vnc":
 		pipeTCP(stream, rest, s.VNC)
 	case "ssh":
-		runShell(stream, rest, s.Shell, s.User)
+		runShell(stream, rest, s.Shell, s.User, h.SessionID, h.Cols, h.Rows)
+	case "resize":
+		resizeShell(h.SessionID, h.Cols, h.Rows)
 	case "files":
 		serveFiles(stream, br, s.FileRoot)
 	case "metrics":
@@ -280,6 +283,24 @@ func handleStream(stream net.Conn, s settings) {
 	case "webrtc":
 		runWebRTC(stream, br, s.Capture)
 	}
+}
+
+var shellSessions sync.Map // terminal session id -> *os.File (PTY master)
+
+func resizeShell(sessionID string, cols, rows int) {
+	if sessionID == "" {
+		return
+	}
+	v, ok := shellSessions.Load(sessionID)
+	if !ok {
+		return
+	}
+	ptmx, ok := v.(*os.File)
+	if !ok || ptmx == nil {
+		return
+	}
+	cols, rows = proto.NormalizeTerminalSize(cols, rows)
+	_ = pty.Setsize(ptmx, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
 }
 
 func pipeTCP(stream net.Conn, in io.Reader, target string) {
@@ -296,7 +317,7 @@ func pipeTCP(stream net.Conn, in io.Reader, target string) {
 // runShell gives the browser a real PTY login shell. When user is set the shell
 // drops to that account (the one that enrolled the device) instead of running
 // as the root agent process.
-func runShell(stream net.Conn, in io.Reader, shell, user string) {
+func runShell(stream net.Conn, in io.Reader, shell, user, sessionID string, cols, rows int) {
 	cmd := exec.Command(shell, "-l")
 	if user != "" {
 		cred, home, err := terminalCredential(user)
@@ -317,12 +338,17 @@ func runShell(stream net.Conn, in io.Reader, shell, user string) {
 	} else {
 		cmd.Env = append(os.Environ(), "TERM=xterm-256color")
 	}
-	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: 120, Rows: 40})
+	cols, rows = proto.NormalizeTerminalSize(cols, rows)
+	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
 	if err != nil {
 		log.Printf("shell %s: %v", shell, err)
 		return
 	}
 	defer ptmx.Close()
+	if sessionID != "" {
+		shellSessions.Store(sessionID, ptmx)
+		defer shellSessions.Delete(sessionID)
+	}
 	go func() { _, _ = io.Copy(ptmx, in) }()
 	_, _ = io.Copy(stream, ptmx)
 	_ = cmd.Wait()

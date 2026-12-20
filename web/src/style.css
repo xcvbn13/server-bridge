@@ -518,15 +518,62 @@ button.copy { white-space: nowrap; align-self: stretch; }
 .screen:fullscreen { width: 100vw; height: 100vh; }
 .range { display: flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 13px; color: var(--muted); }
 .range input[type='range'] { width: 92px; min-height: 0; padding: 0; margin: 0; accent-color: var(--accent); }
+/* Fullscreen terminal (default style mirrors porto-arch-base Arch Dark) */
+.term-wrap {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #0c0f14;
+  color: #d4d9e0;
+  overscroll-behavior: none;
+}
 .termhost {
-  flex: 1;
-  background: #000;
-  padding: 10px;
-  margin: 12px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  overflow: auto;
+  flex: 1 1 auto;
   min-height: 0;
+  width: 100%;
+  padding: 8px;
+  overflow: hidden;
+  background: #0c0f14;
+}
+.termhost .xterm { height: 100%; }
+.termhost .xterm-viewport { scrollbar-width: thin; scrollbar-color: #2a313d transparent; }
+.termhost .xterm-viewport::-webkit-scrollbar { width: 8px; }
+.termhost .xterm-viewport::-webkit-scrollbar-thumb { background: #2a313d; border-radius: 4px; }
+.term-controls {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font: 12px/1.2 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+.term-btn, .term-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 5px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 7px;
+  background: rgba(12, 15, 20, 0.82);
+  color: #9aa5b5;
+  backdrop-filter: blur(8px);
+  white-space: nowrap;
+}
+.term-btn:hover { color: #d4d9e0; border-color: rgba(0, 215, 135, 0.45); }
+.term-btn:focus-visible { outline: 2px solid #00d787; outline-offset: 2px; }
+.term-dot { width: 6px; height: 6px; border-radius: 50%; background: #4b586c; }
+.term-dot.on { background: #00d787; }
+@media (max-width: 520px) {
+  .term-controls { top: 6px; right: 6px; gap: 4px; }
+  .term-btn, .term-status { min-height: 28px; padding: 4px 7px; font-size: 11px; }
 }
 
 /* Files */

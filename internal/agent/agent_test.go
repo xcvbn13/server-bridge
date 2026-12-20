@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/creack/pty"
 )
 
 func TestSafePath(t *testing.T) {
@@ -47,6 +49,27 @@ func TestTerminalCredential(t *testing.T) {
 	}
 	if _, _, err := terminalCredential("no-such-user-server-bridge"); err == nil {
 		t.Fatal("expected error for unknown user")
+	}
+}
+
+func TestResizeShell(t *testing.T) {
+	master, tty, err := pty.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer master.Close()
+	defer tty.Close()
+
+	shellSessions.Store("test-session", master)
+	defer shellSessions.Delete("test-session")
+	resizeShell("test-session", 999, 1)
+
+	size, err := pty.GetsizeFull(master)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if size.Cols != 300 || size.Rows != 5 {
+		t.Fatalf("size = %dx%d, want 300x5", size.Cols, size.Rows)
 	}
 }
 

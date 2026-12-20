@@ -121,7 +121,7 @@ export default function Files() {
   return (
     <div className="page files-page">
       <header className="bar">
-        <Link to={`/devices/${id}`} className="bar-link"><Icon name="arrow-left" size={16} />Back</Link>
+        <Link to="/" className="bar-link"><Icon name="arrow-left" size={16} />Back</Link>
         <strong className="bar-title">Files</strong>
         <div className="spacer" />
         <Link to={`/devices/${id}/terminal`} className="bar-link"><Icon name="terminal" size={15} />Terminal</Link>

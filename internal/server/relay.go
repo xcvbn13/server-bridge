@@ -96,11 +96,15 @@ func (s *Server) authorizeDevice(w http.ResponseWriter, r *http.Request, deviceI
 }
 
 func openStream(sess *yamux.Session, kind string) (net.Conn, error) {
+	return openStreamHeader(sess, proto.Header{Kind: kind})
+}
+
+func openStreamHeader(sess *yamux.Session, h proto.Header) (net.Conn, error) {
 	stream, err := sess.OpenStream()
 	if err != nil {
 		return nil, err
 	}
-	header, _ := json.Marshal(proto.Header{Kind: kind})
+	header, _ := json.Marshal(h)
 	if _, err := stream.Write(append(header, '\n')); err != nil {
 		stream.Close()
 		return nil, err
@@ -127,7 +131,14 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.SetReadLimit(-1)
-	stream, err := openStream(sess, kind)
+	header := proto.Header{Kind: kind}
+	if kind == "ssh" {
+		cols, _ := strconv.Atoi(r.URL.Query().Get("cols"))
+		rows, _ := strconv.Atoi(r.URL.Query().Get("rows"))
+		cols, rows = proto.NormalizeTerminalSize(cols, rows)
+		header = proto.Header{Kind: kind, SessionID: randHex(8), Cols: cols, Rows: rows}
+	}
+	stream, err := openStreamHeader(sess, header)
 	if err != nil {
 		c.Close(websocket.StatusInternalError, "open stream")
 		return
@@ -136,7 +147,7 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 	s.store.Audit(r.Context(), u.ID, deviceID, "open:"+kind)
 
 	if kind == "ssh" {
-		pipeTerminal(r.Context(), c, stream)
+		pipeTerminal(r.Context(), c, stream, sess, header.SessionID)
 		return
 	}
 
@@ -148,9 +159,42 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(conn, stream)
 }
 
+// parseTerminalResize recognizes resize controls sent by the web terminal as a
+// binary JSON frame. Keyboard input uses text frames, so it is never ambiguous.
+func parseTerminalResize(typ websocket.MessageType, data []byte) (int, int, bool) {
+	if typ != websocket.MessageBinary || len(data) > 128 {
+		return 0, 0, false
+	}
+	var msg struct {
+		Type string `json:"type"`
+		Cols int    `json:"cols"`
+		Rows int    `json:"rows"`
+	}
+	if err := json.Unmarshal(data, &msg); err != nil || msg.Type != "resize" {
+		return 0, 0, false
+	}
+	cols, rows := proto.NormalizeTerminalSize(msg.Cols, msg.Rows)
+	return cols, rows, true
+}
+
+func sendTerminalResize(sess *yamux.Session, sessionID string, cols, rows int) {
+	if sess == nil || sessionID == "" {
+		return
+	}
+	stream, err := openStreamHeader(sess, proto.Header{
+		Kind:      "resize",
+		SessionID: sessionID,
+		Cols:      cols,
+		Rows:      rows,
+	})
+	if err == nil {
+		_ = stream.Close()
+	}
+}
+
 // pipeTerminal copies raw terminal bytes both ways. Input may arrive as text or
-// binary frames; both are forwarded verbatim to the device PTY.
-func pipeTerminal(ctx context.Context, c *websocket.Conn, stream net.Conn) {
+// binary frames; binary JSON resize controls are routed separately to the PTY.
+func pipeTerminal(ctx context.Context, c *websocket.Conn, stream net.Conn, sess *yamux.Session, sessionID string) {
 	// Keep idle terminal WebSockets alive through proxies with short idle
 	// timeouts (Cloudflare drops idle WebSockets after ~100s).
 	go func() {
@@ -187,9 +231,13 @@ func pipeTerminal(ctx context.Context, c *websocket.Conn, stream net.Conn) {
 		}
 	}()
 	for {
-		_, data, err := c.Read(ctx)
+		typ, data, err := c.Read(ctx)
 		if err != nil {
 			break
+		}
+		if cols, rows, ok := parseTerminalResize(typ, data); ok {
+			sendTerminalResize(sess, sessionID, cols, rows)
+			continue
 		}
 		if _, err := stream.Write(data); err != nil {
 			break

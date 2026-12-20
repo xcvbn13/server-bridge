@@ -4,7 +4,43 @@ package proto
 // Header is a single JSON line sent as the first bytes of every yamux stream
 // opened by the server, before raw payload bytes.
 type Header struct {
-	Kind string `json:"kind"` // "vnc" | "ssh" | "files" | "webrtc"
+	Kind      string `json:"kind"` // "vnc" | "ssh" | "resize" | "files" | "webrtc"
+	SessionID string `json:"session_id,omitempty"`
+	Cols      int    `json:"cols,omitempty"`
+	Rows      int    `json:"rows,omitempty"`
+}
+
+const (
+	DefaultTerminalCols = 120
+	DefaultTerminalRows = 40
+	MinTerminalCols     = 20
+	MaxTerminalCols     = 300
+	MinTerminalRows     = 5
+	MaxTerminalRows     = 100
+)
+
+// NormalizeTerminalSize clamps browser resize values and fills missing ones
+// with the legacy 120x40 PTY size.
+func NormalizeTerminalSize(cols, rows int) (int, int) {
+	if cols <= 0 {
+		cols = DefaultTerminalCols
+	}
+	if rows <= 0 {
+		rows = DefaultTerminalRows
+	}
+	if cols < MinTerminalCols {
+		cols = MinTerminalCols
+	}
+	if cols > MaxTerminalCols {
+		cols = MaxTerminalCols
+	}
+	if rows < MinTerminalRows {
+		rows = MinTerminalRows
+	}
+	if rows > MaxTerminalRows {
+		rows = MaxTerminalRows
+	}
+	return cols, rows
 }
 
 // WebRTCMessage carries signaling data over the authenticated yamux tunnel.
