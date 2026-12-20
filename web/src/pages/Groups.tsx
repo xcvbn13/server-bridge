@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { api, type Group } from '../api'
 import Layout from '../components/Layout'
+import Icon from '../components/Icons'
 import type { User } from '../api'
 
 export default function Groups({ user, onLogout }: { user: User; onLogout: () => void }) {
@@ -33,25 +34,44 @@ export default function Groups({ user, onLogout }: { user: User; onLogout: () =>
 
   return (
     <Layout user={user} onLogout={onLogout}>
-      <div className="row">
-        <h2>Groups</h2>
+      <div className="page-head">
+        <div>
+          <h2>Groups</h2>
+          <p className="subtitle">Devices enrolled in a group are reachable by every member.</p>
+        </div>
       </div>
-      <p className="muted">Devices enrolled in a group are reachable by every member.</p>
 
-      <form className="row" onSubmit={create}>
-        <input placeholder="new group name" value={name} onChange={(e) => setName(e.target.value)} />
-        <button type="submit">Create</button>
+      <form className="card form-card" onSubmit={create}>
+        <label className="field">
+          New group name
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Lab machines" required />
+        </label>
+        <div className="row">
+          <button type="submit">
+            <Icon name="plus" />
+            Create group
+          </button>
+        </div>
       </form>
 
       {err && <div className="error">{err}</div>}
 
       {(groups ?? []).length === 0 ? (
-        <p className="muted">No groups yet.</p>
+        <div className="empty">
+          <Icon name="users" size={30} />
+          <h3>No groups yet</h3>
+          <p>Create a group to share devices with other users.</p>
+        </div>
       ) : (
         <div className="grid">
           {groups.map((g) => (
-            <Link key={g.id} to={`/groups/${g.id}`} className="card device">
-              <strong>{g.name}</strong>
+            <Link key={g.id} to={`/groups/${g.id}`} className="card list-card">
+              <div className="list-card-head">
+                <span className="list-card-icon"><Icon name="users" /></span>
+                <strong>{g.name}</strong>
+                <div className="spacer" />
+                <Icon name="chevron-right" size={16} />
+              </div>
               <p className="muted">{g.members} member{g.members === 1 ? '' : 's'}</p>
             </Link>
           ))}

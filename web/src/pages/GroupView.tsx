@@ -4,6 +4,7 @@ import { api, type Device, type GroupDetail } from '../api'
 import Layout from '../components/Layout'
 import type { User } from '../api'
 import InstallCommand from '../components/InstallCommand'
+import Icon from '../components/Icons'
 
 export default function GroupView({ user, onLogout }: { user: User; onLogout: () => void }) {
   const { id } = useParams()
@@ -105,19 +106,25 @@ export default function GroupView({ user, onLogout }: { user: User; onLogout: ()
   return (
     <Layout user={user} onLogout={onLogout}>
       <p>
-        <Link to="/groups">← Groups</Link>
+        <Link to="/groups" className="bar-link"><Icon name="arrow-left" size={16} />Groups</Link>
       </p>
-      <div className="row">
-        <h2>{group?.name ?? 'Group'}</h2>
+      <div className="page-head">
+        <div>
+          <h2>{group?.name ?? 'Group'}</h2>
+          <p className="subtitle">{groupDevices.length} device{groupDevices.length === 1 ? '' : 's'} · {group?.members.length ?? 0} member{group?.members.length === 1 ? '' : 's'}</p>
+        </div>
         <div className="spacer" />
-        <button onClick={addDevice}>Enroll new device</button>
+        <button onClick={addDevice}>
+          <Icon name="plus" />
+          Enroll new device
+        </button>
       </div>
 
       {personal.length > 0 && (
-        <div className="card" style={{ marginTop: 16 }}>
-          <p className="muted">Add a device you already enrolled into this group:</p>
+        <div className="card form-card">
+          <p className="section-label">Add a device you already enrolled into this group</p>
           <div className="row">
-            <select value={deviceID} onChange={(e) => setDeviceID(e.target.value)}>
+            <select aria-label="Device" value={deviceID} onChange={(e) => setDeviceID(e.target.value)} style={{ flex: '1 1 240px' }}>
               <option value="">Select a device…</option>
               {personal.map((d) => (
                 <option key={d.id} value={d.id}>
@@ -135,7 +142,9 @@ export default function GroupView({ user, onLogout }: { user: User; onLogout: ()
         <div className="card token">
           <p className="muted">Choose a desktop mode, then run this on the device to enroll it into this group (expires in 24h):</p>
           <InstallCommand token={token} />
-          <button className="ghost" onClick={() => setToken('')}>Dismiss</button>
+          <div className="row">
+            <button className="ghost" onClick={() => setToken('')}>Dismiss</button>
+          </div>
         </div>
       )}
 
@@ -143,12 +152,16 @@ export default function GroupView({ user, onLogout }: { user: User; onLogout: ()
 
       <h3>Devices</h3>
       {groupDevices.length === 0 ? (
-        <p className="muted">No devices in this group yet.</p>
+        <div className="empty">
+          <Icon name="monitor" size={30} />
+          <h3>No devices in this group yet</h3>
+          <p>Enroll a new device or add one from your personal devices.</p>
+        </div>
       ) : (
         <div className="grid">
           {groupDevices.map((d) => (
             <div key={d.id} className="card device">
-              <div className="row">
+              <div className="device-head">
                 <strong className="device-name">{d.name}</strong>
                 <div className="spacer" />
                 <span className={d.online ? 'pill on' : 'pill off'}>
@@ -156,7 +169,7 @@ export default function GroupView({ user, onLogout }: { user: User; onLogout: ()
                   {d.online ? 'online' : 'offline'}
                 </span>
               </div>
-              <p className="muted small">{d.hostname || 'unknown host'} · {d.os || 'unknown os'}</p>
+              <p className="device-meta">{d.hostname || 'unknown host'} · {d.os || 'unknown os'}</p>
               <div className="row card-actions">
                 {d.can_manage && (
                   <>
@@ -164,10 +177,11 @@ export default function GroupView({ user, onLogout }: { user: User; onLogout: ()
                     <button className="ghost danger" onClick={() => removeDevice(d)}>Delete</button>
                   </>
                 )}
-                <div className="spacer" />
-                <Link to={`/devices/${d.id}`} className="button-link">
-                  {d.online ? 'Connect' : 'View'}
-                </Link>
+                <div className="actions-right">
+                  <Link to={`/devices/${d.id}`} className="button-link">
+                    {d.online ? 'Open desktop' : 'View'}
+                  </Link>
+                </div>
               </div>
             </div>
           ))}
@@ -175,21 +189,30 @@ export default function GroupView({ user, onLogout }: { user: User; onLogout: ()
       )}
 
       <h3>Members</h3>
-      <form className="row" onSubmit={addMember}>
-        <input placeholder="member username" value={username} onChange={(e) => setUsername(e.target.value)} />
-        <button type="submit">Add member</button>
+      <form className="card form-card" onSubmit={addMember}>
+        <div className="row">
+          <label className="field" style={{ flex: '1 1 220px' }}>
+            <span className="sr-only">Member username</span>
+            <input placeholder="Member username" value={username} onChange={(e) => setUsername(e.target.value)} required />
+          </label>
+          <button type="submit">
+            <Icon name="plus" />
+            Add member
+          </button>
+        </div>
       </form>
 
-      <div className="grid">
+      <div className="grid member-grid">
         {(group?.members ?? []).map((m) => (
           <div key={m.id} className="card">
             <div className="row">
+              <span className="avatar" aria-hidden="true">{m.username.slice(0, 1).toUpperCase()}</span>
               <strong>{m.username}</strong>
               <div className="spacer" />
               <button className="ghost" onClick={() => removeMember(m.id)}>Remove</button>
             </div>
-            <p className="muted">
-              {m.role}
+            <p className="muted small" style={{ marginTop: 8 }}>
+              <span className="badge">{m.role}</span>
               {m.id === group?.owner_id ? ' · owner' : ''}
             </p>
           </div>

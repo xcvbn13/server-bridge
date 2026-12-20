@@ -4,6 +4,8 @@ import { Terminal as XTerm } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import ThemeToggle from '../components/ThemeToggle'
 import Version from '../components/Version'
+import GitHubLink from '../components/GitHubLink'
+import Icon from '../components/Icons'
 
 export default function Terminal() {
   const { id } = useParams()
@@ -45,13 +47,17 @@ export default function Terminal() {
   return (
     <div className="page">
       <header className="bar">
-        <Link to={`/devices/${id}`}>← Back</Link>
-        <strong>Terminal</strong>
-        <Version />
+        <Link to={`/devices/${id}`} className="bar-link"><Icon name="arrow-left" size={16} />Back</Link>
+        <strong className="bar-title">Terminal</strong>
         <div className="spacer" />
+        <Link to={`/devices/${id}/files`} className="bar-link"><Icon name="folder" size={15} />Files</Link>
         <ThemeToggle />
-        <Link to={`/devices/${id}/files`}>Files</Link>
-        <span className="muted">{status}</span>
+        <GitHubLink />
+        <Version />
+        <span className={status === 'connected' ? 'pill on' : 'pill off'}>
+          <span className={status === 'connected' ? 'dot on' : 'dot off'} />
+          {status}
+        </span>
       </header>
       <div className="termhost" ref={host} />
     </div>

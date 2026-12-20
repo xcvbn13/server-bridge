@@ -4,6 +4,8 @@ import RFB from '@novnc/novnc'
 import { api, type Device, type Latency } from '../api'
 import ThemeToggle from '../components/ThemeToggle'
 import Version from '../components/Version'
+import GitHubLink from '../components/GitHubLink'
+import Icon from '../components/Icons'
 
 type DesktopTransport = 'vnc' | 'webrtc'
 
@@ -498,11 +500,12 @@ export default function DeviceView() {
   return (
     <div className="page device-page">
       <header className="bar">
-        <Link to="/">← Back</Link>
-        <strong>{device?.name ?? 'Device'}</strong>
-        <Version />
+        <Link to="/" className="bar-link"><Icon name="arrow-left" size={16} />Back</Link>
+        <strong className="bar-title">{device?.name ?? 'Device'}</strong>
         <div className="spacer" />
         <ThemeToggle />
+        <GitHubLink />
+        <Version />
         <button className="ghost" onClick={toggleScale} title="Scale remote screen to fit">
           {scaled ? 'Scaled' : '1:1'}
         </button>
@@ -523,9 +526,9 @@ export default function DeviceView() {
         <button className="ghost" onClick={pasteToRemote} title="Send the local clipboard to the remote">
           Paste
         </button>
-        <Link to={`/devices/${id}/terminal`}>Terminal</Link>
-        <Link to={`/devices/${id}/files`}>Files</Link>
-        <span className="muted">{note || status}{latency && ` · server→agent ${latency.server_agent_ms}ms`}{` · ${transport}`}</span>
+        <Link to={`/devices/${id}/terminal`} className="bar-link"><Icon name="terminal" size={15} />Terminal</Link>
+        <Link to={`/devices/${id}/files`} className="bar-link"><Icon name="folder" size={15} />Files</Link>
+        <span className="bar-status">{note || status}{latency && ` · server→agent ${latency.server_agent_ms}ms`}{` · ${transport}`}</span>
       </header>
       <div className="screen" ref={screen} />
     </div>
