@@ -9,10 +9,49 @@ import Icon from '../components/Icons'
 import { copyText } from '../clipboard'
 
 type DesktopTransport = 'vnc' | 'webrtc'
+type PasteMode = 'app' | 'terminal' | 'insert'
 
 // Primary transport switch. Set to 'webrtc' to restore WebRTC-first playback;
 // the other transport is used as fallback.
 const PRIMARY_TRANSPORT: DesktopTransport = 'vnc'
+
+// Extended VNC clipboard sends Provide only after the server asks for it.
+// Track that moment so paste shortcuts are sent after the remote clipboard has
+// actually been updated.
+const clipboardWaiters = new WeakMap<object, Array<() => void>>()
+function hookExtendedClipboardProvide() {
+  const messages = (RFB as any).messages
+  if (!messages || typeof messages.extendedClipboardProvide !== 'function' || messages.__sbHooked) return
+  const original = messages.extendedClipboardProvide
+  messages.extendedClipboardProvide = function (sock: object, formats: unknown, data: unknown) {
+    const result = original.call(this, sock, formats, data)
+    const waiters = clipboardWaiters.get(sock)
+    if (waiters) {
+      clipboardWaiters.delete(sock)
+      for (const resolve of waiters) resolve()
+    }
+    return result
+  }
+  messages.__sbHooked = true
+}
+hookExtendedClipboardProvide()
+
+function waitForClipboardProvide(sock: object): Promise<void> {
+  return new Promise((resolve) => {
+    let timer = 0
+    let done = false
+    const finish = () => {
+      if (done) return
+      done = true
+      window.clearTimeout(timer)
+      resolve()
+    }
+    const waiters = clipboardWaiters.get(sock) || []
+    waiters.push(finish)
+    clipboardWaiters.set(sock, waiters)
+    timer = window.setTimeout(finish, 2000)
+  })
+}
 
 // Map a browser client coordinate onto the letterboxed remote video frame.
 function remotePoint(video: HTMLVideoElement, clientX: number, clientY: number) {
@@ -115,29 +154,54 @@ export default function DeviceView() {
     }
   }
 
-  function sendPasteShortcut(shift = false) {
+  function sendPasteShortcut(mode: PasteMode) {
     const rfb = rfbRef.current
     if (rfb) {
       if (rfb._rfbConnectionState && rfb._rfbConnectionState !== 'connected') return false
       if (typeof rfb.sendKey !== 'function') return false
-      rfb.sendKey(0xffe3, 'ControlLeft', true)
-      if (shift) rfb.sendKey(0xffe1, 'ShiftLeft', true)
-      rfb.sendKey(0x0076, 'KeyV', true)
-      rfb.sendKey(0x0076, 'KeyV', false)
-      if (shift) rfb.sendKey(0xffe1, 'ShiftLeft', false)
-      rfb.sendKey(0xffe3, 'ControlLeft', false)
+      if (mode === 'insert') {
+        rfb.sendKey(0xffe1, 'ShiftLeft', true)
+        rfb.sendKey(0xff63, 'Insert', true)
+        rfb.sendKey(0xff63, 'Insert', false)
+        rfb.sendKey(0xffe1, 'ShiftLeft', false)
+      } else if (mode === 'terminal') {
+        rfb.sendKey(0xffe3, 'ControlLeft', true)
+        rfb.sendKey(0xffe1, 'ShiftLeft', true)
+        // Shifted keysym matches what a real Shift+V keypress sends.
+        rfb.sendKey(0x0056, 'KeyV', true)
+        rfb.sendKey(0x0056, 'KeyV', false)
+        rfb.sendKey(0xffe1, 'ShiftLeft', false)
+        rfb.sendKey(0xffe3, 'ControlLeft', false)
+      } else {
+        rfb.sendKey(0xffe3, 'ControlLeft', true)
+        rfb.sendKey(0x0076, 'KeyV', true)
+        rfb.sendKey(0x0076, 'KeyV', false)
+        rfb.sendKey(0xffe3, 'ControlLeft', false)
+      }
       return true
     }
     const channel = inputRef.current
     if (channel?.readyState === 'open') {
       try {
         const sendKey = (code: string, down: boolean) => channel.send(JSON.stringify({ type: 'key', code, down }))
-        sendKey('ControlLeft', true)
-        if (shift) sendKey('ShiftLeft', true)
-        sendKey('KeyV', true)
-        sendKey('KeyV', false)
-        if (shift) sendKey('ShiftLeft', false)
-        sendKey('ControlLeft', false)
+        if (mode === 'insert') {
+          sendKey('ShiftLeft', true)
+          sendKey('Insert', true)
+          sendKey('Insert', false)
+          sendKey('ShiftLeft', false)
+        } else if (mode === 'terminal') {
+          sendKey('ControlLeft', true)
+          sendKey('ShiftLeft', true)
+          sendKey('KeyV', true)
+          sendKey('KeyV', false)
+          sendKey('ShiftLeft', false)
+          sendKey('ControlLeft', false)
+        } else {
+          sendKey('ControlLeft', true)
+          sendKey('KeyV', true)
+          sendKey('KeyV', false)
+          sendKey('ControlLeft', false)
+        }
         return true
       } catch {
         return false
@@ -146,34 +210,48 @@ export default function DeviceView() {
     return false
   }
 
-  function schedulePasteShortcut(shift = false) {
+  function pushClipboardAndPaste(text: string, mode: PasteMode) {
     const rfb = rfbRef.current
-    // Extended VNC clipboard needs Notify -> Request -> Provide roundtrip
-    // before the remote app can paste the new text.
-    const extended = Boolean(rfb?._clipboardServerCapabilitiesActions?.[1 << 27])
-    window.setTimeout(() => sendPasteShortcut(shift), extended ? 250 : 0)
+    const sock = rfb?._sock
+    const extended = Boolean(
+      sock &&
+        rfb?._clipboardServerCapabilitiesFormats?.[1] &&
+        rfb?._clipboardServerCapabilitiesActions?.[1 << 27],
+    )
+    if (extended) {
+      const ready = waitForClipboardProvide(sock)
+      if (!pushClipboardText(text)) return false
+      void ready.then(() => sendPasteShortcut(mode))
+      return true
+    }
+    if (!pushClipboardText(text)) return false
+    window.setTimeout(() => sendPasteShortcut(mode), 0)
+    return true
   }
 
-  async function pasteLocalToRemote(shift = false, announce = true) {
+  async function pasteTextToRemote(mode: PasteMode, announce = true) {
     try {
       const text = await navigator.clipboard.readText()
       if (!text) {
         if (announce) flashNote('clipboard empty')
         return false
       }
-      if (!pushClipboardText(text)) {
+      if (!pushClipboardAndPaste(text, mode)) {
         if (announce) flashNote('not connected')
         return false
       }
       lastSyncedClipboard.current = text
       lastLocalClipboard.current = text
-      schedulePasteShortcut(shift)
       if (announce) flashNote('pasted')
       return true
     } catch {
       if (announce) flashNote('clipboard blocked')
       return false
     }
+  }
+
+  async function pasteLocalToRemote(mode: PasteMode = 'app', announce = true) {
+    return pasteTextToRemote(mode, announce)
   }
 
   function focusRemote() {
@@ -594,20 +672,22 @@ export default function DeviceView() {
       if (!text) return
       e.preventDefault()
       e.stopPropagation()
-      if (pushClipboardText(text)) {
+      if (pushClipboardAndPaste(text, 'app')) {
         lastSyncedClipboard.current = text
         lastLocalClipboard.current = text
-        schedulePasteShortcut(false)
         flashNote('pasted')
       }
     }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.code !== 'KeyV' || e.repeat) return
       const active = Boolean(document.fullscreenElement) || screen.current?.contains(e.target as Node)
-      if (!active) return
+      if (!active || e.repeat || e.altKey) return
+      const pasteV = (e.ctrlKey || e.metaKey) && e.code === 'KeyV'
+      const pasteInsert = e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === 'Insert'
+      if (!pasteV && !pasteInsert) return
       e.preventDefault()
       e.stopImmediatePropagation()
-      void pasteLocalToRemote(e.shiftKey, true)
+      const mode: PasteMode = pasteInsert ? 'insert' : e.shiftKey ? 'terminal' : 'app'
+      void pasteLocalToRemote(mode, true)
     }
     const onPointerDown = (e: PointerEvent) => {
       if (screen.current?.contains(e.target as Node)) void syncLocalClipboard()
@@ -697,8 +777,8 @@ export default function DeviceView() {
     }
   }
 
-  async function pasteToRemote() {
-    const ok = await pasteLocalToRemote(false, true)
+  async function pasteToRemote(mode: PasteMode = 'app') {
+    const ok = await pasteLocalToRemote(mode, true)
     if (ok) focusRemote()
   }
 
@@ -728,7 +808,7 @@ export default function DeviceView() {
         <button className="ghost" disabled={!clipboard} onClick={copyFromRemote} title="Copy the remote clipboard">
           Copy
         </button>
-        <button className="ghost" onClick={pasteToRemote} title="Send the local clipboard to the remote">
+        <button className="ghost" onClick={() => pasteToRemote('app')} title="Send the local clipboard to the remote (Ctrl+V)">
           Paste
         </button>
         <Link to={`/devices/${id}/terminal`} className="bar-link"><Icon name="terminal" size={15} />Terminal</Link>
@@ -741,8 +821,24 @@ export default function DeviceView() {
           <button type="button" className="desk-btn" disabled={!clipboard} onClick={copyFromRemote}>
             Copy remote
           </button>
-          <button type="button" className="desk-btn" onClick={pasteToRemote}>
+          <button type="button" className="desk-btn" onClick={() => pasteToRemote('app')} title="Paste to normal apps (Ctrl+V)">
             Paste local
+          </button>
+          <button
+            type="button"
+            className="desk-btn"
+            onClick={() => pasteToRemote('terminal')}
+            title="Paste into terminals (Ctrl+Shift+V)"
+          >
+            Paste terminal
+          </button>
+          <button
+            type="button"
+            className="desk-btn"
+            onClick={() => pasteToRemote('insert')}
+            title="Paste using Shift+Insert"
+          >
+            Shift+Insert
           </button>
           <button type="button" className="desk-btn" onClick={toggleFullscreen}>
             Exit fullscreen

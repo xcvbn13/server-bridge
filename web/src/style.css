@@ -531,7 +531,9 @@ button.copy { white-space: nowrap; align-self: stretch; }
   right: 10px;
   z-index: 20;
   display: flex;
-  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: calc(100vw - 20px);
   gap: 6px;
 }
 .desk-btn {
