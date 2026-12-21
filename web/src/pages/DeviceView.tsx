@@ -97,12 +97,71 @@ export default function DeviceView() {
   const lastSyncedClipboard = useRef('')
   const lastLocalClipboard = useRef('')
   const lastRemoteClipboard = useRef('')
+  const remoteChangedAt = useRef(0)
+  const copyIntentUntil = useRef(0)
   const noteTimer = useRef<number | undefined>(undefined)
 
   function flashNote(message: string) {
     setNote(message)
     window.clearTimeout(noteTimer.current)
     noteTimer.current = window.setTimeout(() => setNote(''), 1500)
+  }
+
+  function noteRemoteClipboard(text: string) {
+    if (!text) return
+    if (text !== lastRemoteClipboard.current) {
+      lastRemoteClipboard.current = text
+      remoteChangedAt.current = Date.now()
+    }
+    setClipboard(text)
+  }
+
+  async function getRemoteClipboard(): Promise<string> {
+    try {
+      const res = await api<{ text: string }>(`/api/devices/${id}/clipboard`)
+      return res.text ?? ''
+    } catch {
+      return ''
+    }
+  }
+
+  async function copyRemoteToHost(text: string, announce = true) {
+    if (!text) return false
+    const ok = await copyText(text)
+    if (ok) {
+      lastLocalClipboard.current = text
+      lastSyncedClipboard.current = text
+      if (announce) flashNote('copied')
+    }
+    return ok
+  }
+
+  // Copy shortcut (Ctrl/Cmd+C or Ctrl/Cmd+Shift+C) in the remote session:
+  // wait briefly for the remote clipboard to update, then copy it to the host.
+  // Selecting text alone no longer auto-copies anything to the host clipboard.
+  function scheduleCopyFromRemote() {
+    const before = lastRemoteClipboard.current
+    copyIntentUntil.current = Date.now() + 3500
+    let attempt = 0
+    const tryOnce = async () => {
+      if (Date.now() > copyIntentUntil.current) return
+      attempt++
+      const fromAgent = await getRemoteClipboard()
+      if (Date.now() > copyIntentUntil.current) return
+      if (fromAgent && fromAgent !== lastRemoteClipboard.current) noteRemoteClipboard(fromAgent)
+      const text = fromAgent || lastRemoteClipboard.current
+      if (text) {
+        const changed = text !== before
+        const recent = Date.now() - remoteChangedAt.current < 8000
+        if (changed || recent) {
+          copyIntentUntil.current = 0
+          void copyRemoteToHost(text)
+          return
+        }
+      }
+      if (attempt < 5) window.setTimeout(tryOnce, 300)
+    }
+    window.setTimeout(tryOnce, 150)
   }
 
   async function pushClipboardToAgent(text: string) {
@@ -325,8 +384,8 @@ export default function DeviceView() {
     api<Latency>(`/api/devices/${id}/latency`).then(setLatency).catch(() => setLatency(null))
   }, [device?.online, id])
 
-  // Poll the device clipboard via the agent as well, so remote->local copy works
-  // when the VNC server (e.g. macOS Screen Sharing) does not bridge clipboard.
+  // Track the device clipboard so it is ready when the user explicitly copies
+  // (Ctrl/Cmd+C or Copy remote). Selection alone never writes the host clipboard.
   useEffect(() => {
     if (!device?.online || !id) return
     let stopped = false
@@ -335,28 +394,15 @@ export default function DeviceView() {
       if (busy || document.visibilityState === 'hidden') return
       busy = true
       try {
-        const res = await api<{ text: string }>(`/api/devices/${id}/clipboard`)
-        if (stopped) return
-        const text = res.text ?? ''
-        if (!text) return
-        if (text === lastRemoteClipboard.current) return
-        lastRemoteClipboard.current = text
-        setClipboard(text)
-        if (text === lastLocalClipboard.current) return
-        const ok = await copyText(text)
-        if (!stopped && ok) {
-          lastLocalClipboard.current = text
-          lastSyncedClipboard.current = text
-          flashNote('remote copied')
-        }
-      } catch {
-        /* older agent or unsupported clipboard */
+        const text = await getRemoteClipboard()
+        if (stopped || !text || text === lastRemoteClipboard.current) return
+        noteRemoteClipboard(text)
       } finally {
         busy = false
       }
     }
     void poll()
-    const timer = window.setInterval(poll, 1200)
+    const timer = window.setInterval(poll, 700)
     return () => {
       stopped = true
       window.clearInterval(timer)
@@ -456,16 +502,11 @@ export default function DeviceView() {
       })
       rfb.addEventListener('clipboard', (e: any) => {
         const text = e.detail?.text ?? ''
-        setClipboard(text)
-        lastSyncedClipboard.current = text
-        lastRemoteClipboard.current = text
-        if (text) {
-          void copyText(text).then((ok) => {
-            if (ok) {
-              lastLocalClipboard.current = text
-              flashNote('remote copied')
-            }
-          })
+        if (!text) return
+        noteRemoteClipboard(text)
+        if (Date.now() < copyIntentUntil.current) {
+          copyIntentUntil.current = 0
+          void copyRemoteToHost(text)
         }
       })
       const handleDisconnect = (label: string) => {
@@ -744,6 +785,12 @@ export default function DeviceView() {
     const onKeyDown = (e: KeyboardEvent) => {
       const active = Boolean(document.fullscreenElement) || screen.current?.contains(e.target as Node)
       if (!active || e.repeat || e.altKey) return
+      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyC') {
+        // Let the remote app receive the copy shortcut; copy its clipboard
+        // back to the host once the remote pasteboard has been updated.
+        scheduleCopyFromRemote()
+        return
+      }
       const pasteV = (e.ctrlKey || e.metaKey) && e.code === 'KeyV'
       const pasteInsert = e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === 'Insert'
       if (!pasteV && !pasteInsert) return
@@ -830,14 +877,10 @@ export default function DeviceView() {
   }
 
   async function copyFromRemote() {
-    const ok = await copyText(clipboard)
-    if (ok) {
-      lastSyncedClipboard.current = clipboard
-      lastLocalClipboard.current = clipboard
-      flashNote('copied')
-    } else {
-      flashNote('clipboard blocked')
-    }
+    const fresh = await getRemoteClipboard()
+    if (fresh) noteRemoteClipboard(fresh)
+    const text = fresh || clipboard || lastRemoteClipboard.current
+    if (!(await copyRemoteToHost(text))) flashNote('clipboard blocked')
   }
 
   async function pasteToRemote(mode: PasteMode = 'app') {

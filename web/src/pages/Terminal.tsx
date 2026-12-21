@@ -51,6 +51,7 @@ export default function Terminal() {
   const wrapRef = useRef<HTMLDivElement>(null)
   const hostRef = useRef<HTMLDivElement>(null)
   const [status, setStatus] = useState('connecting')
+  const [copied, setCopied] = useState(false)
 
   useEffect(() => {
     const wrap = wrapRef.current
@@ -77,6 +78,7 @@ export default function Terminal() {
     let disposed = false
     let ws: WebSocket | null = null
     let lastCopied = ''
+    let copiedTimer = 0
 
     const fitTerm = () => {
       if (disposed) return
@@ -118,7 +120,12 @@ export default function Terminal() {
       const text = term.getSelection()
       if (!text || text === lastCopied) return
       lastCopied = text
-      void copyText(text)
+      void copyText(text).then((ok) => {
+        if (!ok || disposed) return
+        setCopied(true)
+        window.clearTimeout(copiedTimer)
+        copiedTimer = window.setTimeout(() => setCopied(false), 1200)
+      })
     }
     const selectionSub = term.onSelectionChange(() => {
       if (!term.getSelection()) lastCopied = ''
@@ -169,6 +176,7 @@ export default function Terminal() {
 
     return () => {
       disposed = true
+      window.clearTimeout(copiedTimer)
       document.removeEventListener('pointerup', copySelection, true)
       document.removeEventListener('keyup', copySelection, true)
       cancelAnimationFrame(viewportRaf)
@@ -202,6 +210,7 @@ export default function Terminal() {
           Files
         </Link>
       </div>
+      {copied && <div className="desk-toast" role="status">Copied</div>}
     </div>
   )
 }
