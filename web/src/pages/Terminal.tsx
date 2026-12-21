@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import { Terminal as XTerm } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import Icon from '../components/Icons'
+import { copyText } from '../clipboard'
 
 const TERM_BG = '#0c0f14'
 const TERM_FG = '#d4d9e0'
@@ -33,24 +34,6 @@ const TERM_THEME = {
   brightMagenta: '#c792ea',
   brightCyan: '#35c9e8',
   brightWhite: '#ffffff',
-}
-
-function copyText(text: string) {
-  const fallback = () => {
-    const el = document.createElement('textarea')
-    el.value = text
-    el.style.position = 'fixed'
-    el.style.opacity = '0'
-    document.body.appendChild(el)
-    el.select()
-    document.execCommand('copy')
-    el.remove()
-  }
-  if (navigator.clipboard?.writeText) {
-    navigator.clipboard.writeText(text).catch(fallback)
-  } else {
-    fallback()
-  }
 }
 
 function renderCellSize(term: XTerm) {
@@ -93,7 +76,7 @@ export default function Terminal() {
 
     let disposed = false
     let ws: WebSocket | null = null
-    let copyTimer: number | undefined
+    let lastCopied = ''
 
     const fitTerm = () => {
       if (disposed) return
@@ -123,13 +106,27 @@ export default function Terminal() {
     const dataSub = term.onData((d) => {
       if (ws?.readyState === WebSocket.OPEN) ws.send(d)
     })
-    // Ghostty-style copy on selection: copy once selection settles.
-    const selectionSub = term.onSelectionChange(() => {
-      const text = term.getSelection()
-      window.clearTimeout(copyTimer)
-      if (!text) return
-      copyTimer = window.setTimeout(() => copyText(text), 120)
+    // Let the browser's native paste event reach xterm.js. Without this,
+    // xterm turns Ctrl+V into a literal ^V control byte on Linux/Windows.
+    term.attachCustomKeyEventHandler((e) => {
+      if (e.type === 'keydown' && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === 'KeyV') {
+        return false
+      }
+      return true
     })
+    const copySelection = () => {
+      const text = term.getSelection()
+      if (!text || text === lastCopied) return
+      lastCopied = text
+      void copyText(text)
+    }
+    const selectionSub = term.onSelectionChange(() => {
+      if (!term.getSelection()) lastCopied = ''
+    })
+    // Copy synchronously inside the user gesture (mouseup/keyup) so browser
+    // clipboard permission checks pass like Ghostty's copy-on-select.
+    document.addEventListener('pointerup', copySelection, true)
+    document.addEventListener('keyup', copySelection, true)
 
     fitTerm()
     const proto = location.protocol === 'https:' ? 'wss' : 'ws'
@@ -172,7 +169,8 @@ export default function Terminal() {
 
     return () => {
       disposed = true
-      window.clearTimeout(copyTimer)
+      document.removeEventListener('pointerup', copySelection, true)
+      document.removeEventListener('keyup', copySelection, true)
       cancelAnimationFrame(viewportRaf)
       ro.disconnect()
       window.removeEventListener('resize', onWinResize)

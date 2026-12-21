@@ -505,7 +505,7 @@ button.copy { white-space: nowrap; align-self: stretch; }
 .pagebody.narrow { max-width: 1040px; }
 
 .screen { flex: 1; background: #000; min-height: 0; overflow: auto; }
-.device-page { height: 100vh; height: 100dvh; }
+.device-page { position: relative; height: 100vh; height: 100dvh; }
 .device-page .screen {
   min-height: 0;
   margin: 12px;
@@ -513,9 +513,55 @@ button.copy { white-space: nowrap; align-self: stretch; }
   border: 1px solid var(--line);
   overflow: auto;
 }
+.device-page:fullscreen { height: 100vh; background: #000; }
+.device-page:fullscreen .bar { display: none; }
+.device-page:fullscreen .screen {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  width: 100vw;
+  height: 100vh;
+}
 .device-page .screen:fullscreen { margin: 0; border: 0; border-radius: 0; width: 100vw; height: 100vh; }
 .screen canvas { display: block; margin: 0 auto; }
 .screen:fullscreen { width: 100vw; height: 100vh; }
+.desk-overlay {
+  position: fixed;
+  top: 10px;
+  right: 10px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.desk-btn {
+  min-height: 32px;
+  padding: 6px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  background: rgba(12, 15, 20, 0.8);
+  color: #d4d9e0;
+  font: 500 12px/1.2 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+}
+.desk-btn:hover:not(:disabled) { border-color: rgba(0, 215, 135, 0.55); }
+.desk-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.desk-btn:focus-visible { outline: 2px solid #00d787; outline-offset: 2px; }
+.desk-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 25;
+  padding: 8px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  background: rgba(12, 15, 20, 0.9);
+  color: #d4d9e0;
+  font: 13px/1.3 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  pointer-events: none;
+}
 .range { display: flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 13px; color: var(--muted); }
 .range input[type='range'] { width: 92px; min-height: 0; padding: 0; margin: 0; accent-color: var(--accent); }
 /* Fullscreen terminal (default style mirrors porto-arch-base Arch Dark) */

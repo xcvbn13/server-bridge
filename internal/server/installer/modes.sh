@@ -5,6 +5,7 @@ setup_wayland() {
 		run raspi-config nonint do_vnc 0 || warn "raspi-config do_vnc failed; continuing"
 	fi
 	have wayvnc || { apt_get wayvnc; state_add "pkg wayvnc"; }
+	have wl-copy || { apt_get wl-clipboard; state_add "pkg wl-clipboard"; }
 	run install -d -m 0755 /etc/wayvnc
 	# loopback only; the agent authenticates the tunnel, so no VNC auth.
 	set_key /etc/wayvnc/config address 127.0.0.1
@@ -20,6 +21,7 @@ setup_x11() {
 	prepare_vnc_mode server-bridge-x11vnc.service
 	have x11vnc || { apt_get x11vnc; state_add "pkg x11vnc"; }
 	have xset || { apt_get x11-xserver-utils; state_add "pkg x11-xserver-utils"; }
+	have xclip || { apt_get xclip; state_add "pkg xclip"; }
 	local wrapper=/usr/local/libexec/server-bridge-x11vnc
 	if [ "$DRY" = 1 ]; then
 		echo "+ write $wrapper"
@@ -137,6 +139,7 @@ setup_hybrid() {
 	prepare_vnc_mode server-bridge-vnc.service
 	have x11vnc || { apt_get x11vnc; state_add "pkg x11vnc"; }
 	have xrandr || { apt_get x11-xserver-utils; state_add "pkg x11-xserver-utils"; }
+	have xclip || { apt_get xclip; state_add "pkg xclip"; }
 	# Dummy belongs to --mode dummy only; leaving it enabled makes Xorg ignore
 	# the physical GPU even when a monitor is attached.
 	run rm -f /etc/X11/xorg.conf.d/10-server-bridge-dummy.conf /etc/lightdm/lightdm.conf.d/50-server-bridge-autologin.conf

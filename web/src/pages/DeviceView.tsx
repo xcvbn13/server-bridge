@@ -6,6 +6,7 @@ import ThemeToggle from '../components/ThemeToggle'
 import Version from '../components/Version'
 import GitHubLink from '../components/GitHubLink'
 import Icon from '../components/Icons'
+import { copyText } from '../clipboard'
 
 type DesktopTransport = 'vnc' | 'webrtc'
 
@@ -40,6 +41,7 @@ export default function DeviceView() {
   const [quality, setQuality] = useState(9)
   const [scaled, setScaled] = useState(true)
   const [full, setFull] = useState(false)
+  const pageRef = useRef<HTMLDivElement>(null)
   const screen = useRef<HTMLDivElement>(null)
   const rfbRef = useRef<any>(null)
   const peerRef = useRef<RTCPeerConnection | null>(null)
@@ -113,6 +115,72 @@ export default function DeviceView() {
     }
   }
 
+  function sendPasteShortcut(shift = false) {
+    const rfb = rfbRef.current
+    if (rfb) {
+      if (rfb._rfbConnectionState && rfb._rfbConnectionState !== 'connected') return false
+      if (typeof rfb.sendKey !== 'function') return false
+      rfb.sendKey(0xffe3, 'ControlLeft', true)
+      if (shift) rfb.sendKey(0xffe1, 'ShiftLeft', true)
+      rfb.sendKey(0x0076, 'KeyV', true)
+      rfb.sendKey(0x0076, 'KeyV', false)
+      if (shift) rfb.sendKey(0xffe1, 'ShiftLeft', false)
+      rfb.sendKey(0xffe3, 'ControlLeft', false)
+      return true
+    }
+    const channel = inputRef.current
+    if (channel?.readyState === 'open') {
+      try {
+        const sendKey = (code: string, down: boolean) => channel.send(JSON.stringify({ type: 'key', code, down }))
+        sendKey('ControlLeft', true)
+        if (shift) sendKey('ShiftLeft', true)
+        sendKey('KeyV', true)
+        sendKey('KeyV', false)
+        if (shift) sendKey('ShiftLeft', false)
+        sendKey('ControlLeft', false)
+        return true
+      } catch {
+        return false
+      }
+    }
+    return false
+  }
+
+  function schedulePasteShortcut(shift = false) {
+    const rfb = rfbRef.current
+    // Extended VNC clipboard needs Notify -> Request -> Provide roundtrip
+    // before the remote app can paste the new text.
+    const extended = Boolean(rfb?._clipboardServerCapabilitiesActions?.[1 << 27])
+    window.setTimeout(() => sendPasteShortcut(shift), extended ? 250 : 0)
+  }
+
+  async function pasteLocalToRemote(shift = false, announce = true) {
+    try {
+      const text = await navigator.clipboard.readText()
+      if (!text) {
+        if (announce) flashNote('clipboard empty')
+        return false
+      }
+      if (!pushClipboardText(text)) {
+        if (announce) flashNote('not connected')
+        return false
+      }
+      lastSyncedClipboard.current = text
+      lastLocalClipboard.current = text
+      schedulePasteShortcut(shift)
+      if (announce) flashNote('pasted')
+      return true
+    } catch {
+      if (announce) flashNote('clipboard blocked')
+      return false
+    }
+  }
+
+  function focusRemote() {
+    if (videoRef.current) videoRef.current.focus({ preventScroll: true })
+    else rfbRef.current?.focus?.()
+  }
+
   async function lockKeyboard() {
     const kb = (navigator as any).keyboard
     if (!kb?.lock) return
@@ -120,7 +188,7 @@ export default function DeviceView() {
       await kb.lock()
     } catch {
       try {
-        await kb.lock(['MetaLeft', 'MetaRight', 'OSLeft', 'OSRight', 'Escape', 'Tab', 'AltLeft', 'AltRight', 'F11'])
+        await kb.lock(['MetaLeft', 'MetaRight', 'Escape', 'Tab', 'AltLeft', 'AltRight', 'F11'])
       } catch {
         /* Keyboard Lock unsupported or denied */
       }
@@ -249,12 +317,12 @@ export default function DeviceView() {
         setClipboard(text)
         lastSyncedClipboard.current = text
         if (text) {
-          navigator.clipboard
-            ?.writeText(text)
-            .then(() => {
+          void copyText(text).then((ok) => {
+            if (ok) {
               lastLocalClipboard.current = text
-            })
-            .catch(() => {})
+              flashNote('remote copied')
+            }
+          })
         }
       })
       const handleDisconnect = (label: string) => {
@@ -423,6 +491,7 @@ export default function DeviceView() {
         setTransport('webrtc')
         setStatus('WebRTC connected')
         video.focus({ preventScroll: true })
+        void syncLocalClipboard(true)
       }
       video.addEventListener('loadeddata', markConnected)
       video.addEventListener('resize', markConnected)
@@ -492,21 +561,20 @@ export default function DeviceView() {
       setFull(active)
       if (active) {
         void lockKeyboard()
-        window.addEventListener('keydown', blockLocal, true)
-        window.addEventListener('keyup', blockLocal, true)
-        window.addEventListener('keypress', blockLocal, true)
         document.addEventListener('pointerdown', relock, true)
-        if (videoRef.current) videoRef.current.focus({ preventScroll: true })
-        else rfbRef.current?.focus?.()
-        void syncLocalClipboard()
+        focusRemote()
+        requestAnimationFrame(() => {
+          if (rfbRef.current) rfbRef.current.scaleViewport = scaledRef.current
+        })
+        void syncLocalClipboard(true)
       } else {
         kb?.unlock?.()
-        window.removeEventListener('keydown', blockLocal, true)
-        window.removeEventListener('keyup', blockLocal, true)
-        window.removeEventListener('keypress', blockLocal, true)
         document.removeEventListener('pointerdown', relock, true)
       }
     }
+    window.addEventListener('keydown', blockLocal, true)
+    window.addEventListener('keyup', blockLocal, true)
+    window.addEventListener('keypress', blockLocal, true)
     document.addEventListener('fullscreenchange', onFs)
     return () => {
       document.removeEventListener('fullscreenchange', onFs)
@@ -520,15 +588,26 @@ export default function DeviceView() {
 
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
+      const active = Boolean(document.fullscreenElement) || screen.current?.contains(e.target as Node)
+      if (!active) return
       const text = e.clipboardData?.getData('text/plain') ?? ''
       if (!text) return
+      e.preventDefault()
+      e.stopPropagation()
       if (pushClipboardText(text)) {
         lastSyncedClipboard.current = text
         lastLocalClipboard.current = text
+        schedulePasteShortcut(false)
+        flashNote('pasted')
       }
     }
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyV') void syncLocalClipboard()
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.code !== 'KeyV' || e.repeat) return
+      const active = Boolean(document.fullscreenElement) || screen.current?.contains(e.target as Node)
+      if (!active) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      void pasteLocalToRemote(e.shiftKey, true)
     }
     const onPointerDown = (e: PointerEvent) => {
       if (screen.current?.contains(e.target as Node)) void syncLocalClipboard()
@@ -552,12 +631,18 @@ export default function DeviceView() {
       return
     }
     try {
-      await screen.current?.requestFullscreen()
-      // Must be called while fullscreen and inside the click's user gesture.
-      await lockKeyboard()
+      // keyboardLock: "browser" lets the page receive Meta/Win and other
+      // system shortcuts in fullscreen on browsers that support the option.
+      await pageRef.current?.requestFullscreen({ keyboardLock: 'browser', navigationUI: 'hide' } as any)
     } catch {
-      /* Keyboard Lock unsupported or denied; preventDefault fallback remains */
+      try {
+        await pageRef.current?.requestFullscreen()
+      } catch {
+        return
+      }
     }
+    // Must be called while fullscreen and inside the click's user gesture.
+    await lockKeyboard()
   }
 
   useEffect(() => {
@@ -602,22 +687,23 @@ export default function DeviceView() {
   }
 
   async function copyFromRemote() {
-    try {
-      await navigator.clipboard.writeText(clipboard)
+    const ok = await copyText(clipboard)
+    if (ok) {
       lastSyncedClipboard.current = clipboard
       lastLocalClipboard.current = clipboard
       flashNote('copied')
-    } catch {
+    } else {
       flashNote('clipboard blocked')
     }
   }
 
   async function pasteToRemote() {
-    await syncLocalClipboard(true, true)
+    const ok = await pasteLocalToRemote(false, true)
+    if (ok) focusRemote()
   }
 
   return (
-    <div className="page device-page">
+    <div className="page device-page" ref={pageRef}>
       <header className="bar">
         <Link to="/" className="bar-link"><Icon name="arrow-left" size={16} />Back</Link>
         <strong className="bar-title">{device?.name ?? 'Device'}</strong>
@@ -650,6 +736,20 @@ export default function DeviceView() {
         <span className="bar-status">{note || status}{latency && ` · server→agent ${latency.server_agent_ms}ms`}{` · ${transport}`}</span>
       </header>
       <div className="screen" ref={screen} />
+      {full && (
+        <div className="desk-overlay">
+          <button type="button" className="desk-btn" disabled={!clipboard} onClick={copyFromRemote}>
+            Copy remote
+          </button>
+          <button type="button" className="desk-btn" onClick={pasteToRemote}>
+            Paste local
+          </button>
+          <button type="button" className="desk-btn" onClick={toggleFullscreen}>
+            Exit fullscreen
+          </button>
+        </div>
+      )}
+      {full && note && <div className="desk-toast" role="status">{note}</div>}
     </div>
   )
 }
