@@ -276,6 +276,8 @@ func handleStream(stream net.Conn, s settings) {
 		runShell(stream, rest, s.Shell, s.User, h.SessionID, h.Cols, h.Rows)
 	case "resize":
 		resizeShell(h.SessionID, h.Cols, h.Rows)
+	case "clipboard":
+		serveClipboard(stream, br)
 	case "files":
 		serveFiles(stream, br, s.FileRoot)
 	case "metrics":
@@ -377,6 +379,39 @@ func terminalCredential(name string) (*syscall.Credential, string, error) {
 		}
 	}
 	return &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid), Groups: gids}, u.HomeDir, nil
+}
+
+func serveClipboard(stream net.Conn, br *bufio.Reader) {
+	line, err := br.ReadBytes('\n')
+	if err != nil {
+		return
+	}
+	var req proto.ClipboardRequest
+	if err := json.Unmarshal(line, &req); err != nil {
+		writeJSONLine(stream, proto.ClipboardResult{Error: "invalid clipboard request"})
+		return
+	}
+	switch req.Op {
+	case "get":
+		text, err := desktopClipboardReader()
+		if err != nil {
+			writeJSONLine(stream, proto.ClipboardResult{Error: err.Error()})
+			return
+		}
+		writeJSONLine(stream, proto.ClipboardResult{Text: text})
+	case "set":
+		if len(req.Text) > 512<<10 {
+			writeJSONLine(stream, proto.ClipboardResult{Error: "clipboard text too large"})
+			return
+		}
+		if err := desktopClipboardWriter(req.Text); err != nil {
+			writeJSONLine(stream, proto.ClipboardResult{Error: err.Error()})
+			return
+		}
+		writeJSONLine(stream, proto.ClipboardResult{OK: true})
+	default:
+		writeJSONLine(stream, proto.ClipboardResult{Error: "unknown clipboard op"})
+	}
 }
 
 func serveFiles(stream net.Conn, br *bufio.Reader, root string) {

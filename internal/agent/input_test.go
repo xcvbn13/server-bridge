@@ -1,10 +1,15 @@
 package agent
 
 import (
+	"bufio"
 	"encoding/binary"
+	"encoding/json"
+	"net"
 	"syscall"
 	"testing"
 	"unsafe"
+
+	"github.com/xcvbn13/server-bridge/internal/proto"
 )
 
 func TestParseInputEvent(t *testing.T) {
@@ -101,6 +106,43 @@ func TestHandleWebRTCInputClipboard(t *testing.T) {
 	}
 	if err := handleWebRTCInput(ch, []byte(`{"type":"clipboard"}`)); err == nil {
 		t.Fatal("clipboard without text accepted")
+	}
+}
+
+func TestServeClipboard(t *testing.T) {
+	prevR, prevW := desktopClipboardReader, desktopClipboardWriter
+	defer func() { desktopClipboardReader, desktopClipboardWriter = prevR, prevW }()
+	stored := ""
+	desktopClipboardWriter = func(text string) error {
+		stored = text
+		return nil
+	}
+	desktopClipboardReader = func() (string, error) { return stored, nil }
+
+	roundTrip := func(req proto.ClipboardRequest) proto.ClipboardResult {
+		a, b := net.Pipe()
+		defer a.Close()
+		defer b.Close()
+		go serveClipboard(a, bufio.NewReader(a))
+		body, _ := json.Marshal(req)
+		if _, err := b.Write(append(body, '\n')); err != nil {
+			t.Fatal(err)
+		}
+		line, err := bufio.NewReader(b).ReadBytes('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
+		var res proto.ClipboardResult
+		if err := json.Unmarshal(line, &res); err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	if res := roundTrip(proto.ClipboardRequest{Op: "set", Text: "hello"}); !res.OK || stored != "hello" {
+		t.Fatalf("set result=%+v stored=%q", res, stored)
+	}
+	if res := roundTrip(proto.ClipboardRequest{Op: "get"}); res.Text != "hello" {
+		t.Fatalf("get result=%+v", res)
 	}
 }
 

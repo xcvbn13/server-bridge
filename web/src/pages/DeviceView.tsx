@@ -96,6 +96,7 @@ export default function DeviceView() {
   const scaledRef = useRef(scaled)
   const lastSyncedClipboard = useRef('')
   const lastLocalClipboard = useRef('')
+  const lastRemoteClipboard = useRef('')
   const noteTimer = useRef<number | undefined>(undefined)
 
   function flashNote(message: string) {
@@ -104,24 +105,56 @@ export default function DeviceView() {
     noteTimer.current = window.setTimeout(() => setNote(''), 1500)
   }
 
-  function pushClipboardText(text: string) {
+  async function pushClipboardToAgent(text: string) {
+    try {
+      await api(`/api/devices/${id}/clipboard`, {
+        method: 'POST',
+        body: text,
+        headers: { 'Content-Type': 'text/plain' },
+      })
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  // Push text to the device OS clipboard through the agent (works on macOS
+  // Screen Sharing where standard VNC clipboard is not bridged) while still
+  // updating the VNC/WebRTC clipboard as fallback.
+  async function sendClipboardToRemote(text: string): Promise<boolean> {
     if (!text) return false
     const rfb = rfbRef.current
-    if (rfb) {
-      if (rfb._rfbConnectionState && rfb._rfbConnectionState !== 'connected') return false
-      rfb.clipboardPasteFrom(text)
-      return true
-    }
     const channel = inputRef.current
-    if (channel?.readyState === 'open') {
+    let transportSent = false
+    let vncWait: Promise<void> | null = null
+    if (rfb) {
+      if (!rfb._rfbConnectionState || rfb._rfbConnectionState === 'connected') {
+        const sock = rfb._sock
+        const extended = Boolean(
+          sock &&
+            rfb?._clipboardServerCapabilitiesFormats?.[1] &&
+            rfb?._clipboardServerCapabilitiesActions?.[1 << 27],
+        )
+        if (extended) vncWait = waitForClipboardProvide(sock)
+        rfb.clipboardPasteFrom(text)
+        transportSent = true
+      }
+    } else if (channel?.readyState === 'open') {
       try {
-        channel.send(JSON.stringify({ type: 'clipboard', text }))
-        return true
+        if (text.length <= 120 * 1024) channel.send(JSON.stringify({ type: 'clipboard', text }))
+        transportSent = true
       } catch {
-        return false
+        transportSent = false
       }
     }
-    return false
+    const agentSent = await pushClipboardToAgent(text)
+    if (agentSent) {
+      lastRemoteClipboard.current = text
+      return true
+    }
+    if (vncWait) await vncWait
+    if (transportSent) lastRemoteClipboard.current = text
+    return transportSent
   }
 
   async function syncLocalClipboard(force = false, announce = false) {
@@ -140,7 +173,7 @@ export default function DeviceView() {
         if (announce) flashNote('pasted')
         return true
       }
-      if (!pushClipboardText(text)) {
+      if (!(await sendClipboardToRemote(text))) {
         if (announce) flashNote('not connected')
         return false
       }
@@ -210,22 +243,22 @@ export default function DeviceView() {
     return false
   }
 
-  function pushClipboardAndPaste(text: string, mode: PasteMode) {
-    const rfb = rfbRef.current
-    const sock = rfb?._sock
-    const extended = Boolean(
-      sock &&
-        rfb?._clipboardServerCapabilitiesFormats?.[1] &&
-        rfb?._clipboardServerCapabilitiesActions?.[1 << 27],
-    )
-    if (extended) {
-      const ready = waitForClipboardProvide(sock)
-      if (!pushClipboardText(text)) return false
-      void ready.then(() => sendPasteShortcut(mode))
-      return true
+  async function pasteText(text: string, mode: PasteMode, announce = true) {
+    if (!text) {
+      if (announce) flashNote('clipboard empty')
+      return false
     }
-    if (!pushClipboardText(text)) return false
-    window.setTimeout(() => sendPasteShortcut(mode), 0)
+    if (!(await sendClipboardToRemote(text))) {
+      if (announce) flashNote('not connected')
+      return false
+    }
+    if (!sendPasteShortcut(mode)) {
+      if (announce) flashNote('not connected')
+      return false
+    }
+    lastSyncedClipboard.current = text
+    lastLocalClipboard.current = text
+    if (announce) flashNote('pasted')
     return true
   }
 
@@ -236,14 +269,7 @@ export default function DeviceView() {
         if (announce) flashNote('clipboard empty')
         return false
       }
-      if (!pushClipboardAndPaste(text, mode)) {
-        if (announce) flashNote('not connected')
-        return false
-      }
-      lastSyncedClipboard.current = text
-      lastLocalClipboard.current = text
-      if (announce) flashNote('pasted')
-      return true
+      return pasteText(text, mode, announce)
     } catch {
       if (announce) flashNote('clipboard blocked')
       return false
@@ -297,6 +323,44 @@ export default function DeviceView() {
   useEffect(() => {
     if (!device?.online || !id) return
     api<Latency>(`/api/devices/${id}/latency`).then(setLatency).catch(() => setLatency(null))
+  }, [device?.online, id])
+
+  // Poll the device clipboard via the agent as well, so remote->local copy works
+  // when the VNC server (e.g. macOS Screen Sharing) does not bridge clipboard.
+  useEffect(() => {
+    if (!device?.online || !id) return
+    let stopped = false
+    let busy = false
+    const poll = async () => {
+      if (busy || document.visibilityState === 'hidden') return
+      busy = true
+      try {
+        const res = await api<{ text: string }>(`/api/devices/${id}/clipboard`)
+        if (stopped) return
+        const text = res.text ?? ''
+        if (!text) return
+        if (text === lastRemoteClipboard.current) return
+        lastRemoteClipboard.current = text
+        setClipboard(text)
+        if (text === lastLocalClipboard.current) return
+        const ok = await copyText(text)
+        if (!stopped && ok) {
+          lastLocalClipboard.current = text
+          lastSyncedClipboard.current = text
+          flashNote('remote copied')
+        }
+      } catch {
+        /* older agent or unsupported clipboard */
+      } finally {
+        busy = false
+      }
+    }
+    void poll()
+    const timer = window.setInterval(poll, 1200)
+    return () => {
+      stopped = true
+      window.clearInterval(timer)
+    }
   }, [device?.online, id])
 
   useEffect(() => {
@@ -394,6 +458,7 @@ export default function DeviceView() {
         const text = e.detail?.text ?? ''
         setClipboard(text)
         lastSyncedClipboard.current = text
+        lastRemoteClipboard.current = text
         if (text) {
           void copyText(text).then((ok) => {
             if (ok) {
@@ -672,11 +737,9 @@ export default function DeviceView() {
       if (!text) return
       e.preventDefault()
       e.stopPropagation()
-      if (pushClipboardAndPaste(text, 'app')) {
-        lastSyncedClipboard.current = text
-        lastLocalClipboard.current = text
-        flashNote('pasted')
-      }
+      void pasteText(text, 'app', true).then((ok) => {
+        if (ok) focusRemote()
+      })
     }
     const onKeyDown = (e: KeyboardEvent) => {
       const active = Boolean(document.fullscreenElement) || screen.current?.contains(e.target as Node)

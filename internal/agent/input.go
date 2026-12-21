@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -99,7 +100,10 @@ func parseInputEvent(data []byte) (inputEvent, error) {
 
 const webrtcClipboardLimit = 128 << 10
 
-var desktopClipboardWriter = writeDesktopClipboard
+var (
+	desktopClipboardWriter = writeDesktopClipboard
+	desktopClipboardReader = readDesktopClipboard
+)
 
 // handleWebRTCInput keeps the original ping/pong control message and maps
 // browser mouse/keyboard/clipboard events onto the desktop.
@@ -145,6 +149,12 @@ func writeDesktopClipboard(text string) error {
 		cmd.Stdin = strings.NewReader(text)
 		return cmd.Run() == nil
 	}
+	if runtime.GOOS == "darwin" {
+		if run("pbcopy", nil, os.Environ()) {
+			return nil
+		}
+		return fmt.Errorf("pbcopy unavailable")
+	}
 	if env := discoverWaylandEnv(); env != nil && run("wl-copy", nil, env) {
 		return nil
 	}
@@ -158,6 +168,44 @@ func writeDesktopClipboard(text string) error {
 		}
 	}
 	return fmt.Errorf("no desktop clipboard tool available")
+}
+
+func readDesktopClipboard() (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	read := func(name string, args []string, env []string) (string, bool) {
+		if _, err := exec.LookPath(name); err != nil {
+			return "", false
+		}
+		cmd := exec.CommandContext(ctx, name, args...)
+		cmd.Env = env
+		out, err := cmd.Output()
+		if err != nil {
+			return "", false
+		}
+		return string(out), true
+	}
+	if runtime.GOOS == "darwin" {
+		if text, ok := read("pbpaste", nil, os.Environ()); ok {
+			return text, nil
+		}
+		return "", fmt.Errorf("pbpaste unavailable")
+	}
+	if env := discoverWaylandEnv(); env != nil {
+		if text, ok := read("wl-paste", []string{"--no-newline"}, env); ok {
+			return text, nil
+		}
+	}
+	if display, auth := discoverX11(); display != "" {
+		env := x11Env(display, auth)
+		if text, ok := read("xclip", []string{"-selection", "clipboard", "-o"}, env); ok {
+			return text, nil
+		}
+		if text, ok := read("xsel", []string{"--clipboard", "--output"}, env); ok {
+			return text, nil
+		}
+	}
+	return "", fmt.Errorf("no desktop clipboard tool available")
 }
 
 // webrtcDataChannel is the subset of *webrtc.DataChannel used by tests.

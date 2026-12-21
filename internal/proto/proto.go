@@ -83,6 +83,17 @@ type FSResult struct {
 	Error string `json:"error,omitempty"`
 }
 
+type ClipboardRequest struct {
+	Op   string `json:"op"` // get | set
+	Text string `json:"text,omitempty"`
+}
+
+type ClipboardResult struct {
+	OK    bool   `json:"ok,omitempty"`
+	Text  string `json:"text,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+
 // Metrics is sampled on demand for the device dashboard. Byte units are bytes.
 type Metrics struct {
 	CPUPercent float64 `json:"cpu_percent"`

@@ -399,6 +399,58 @@ func (s *Server) handleFSDelete(w http.ResponseWriter, r *http.Request) {
 	s.fsSimple(w, r, "delete")
 }
 
+func (s *Server) clipboardRequest(w http.ResponseWriter, r *http.Request, req proto.ClipboardRequest) (proto.ClipboardResult, bool) {
+	var res proto.ClipboardResult
+	_, _, sess, ok := s.authorizeDevice(w, r, r.PathValue("id"))
+	if !ok {
+		return res, false
+	}
+	stream, err := openStream(sess, "clipboard")
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "device offline")
+		return res, false
+	}
+	defer stream.Close()
+	body, _ := json.Marshal(req)
+	if _, err := stream.Write(append(body, '\n')); err != nil {
+		writeError(w, http.StatusBadGateway, "clipboard request failed")
+		return res, false
+	}
+	if err := fsReadJSON(bufio.NewReader(stream), &res); err != nil {
+		writeError(w, http.StatusBadGateway, "clipboard unavailable (update agent)")
+		return res, false
+	}
+	if res.Error != "" {
+		writeError(w, http.StatusBadGateway, res.Error)
+		return res, false
+	}
+	return res, true
+}
+
+func (s *Server) handleClipboardGet(w http.ResponseWriter, r *http.Request) {
+	res, ok := s.clipboardRequest(w, r, proto.ClipboardRequest{Op: "get"})
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"text": res.Text})
+}
+
+func (s *Server) handleClipboardSet(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, (512<<10)+1))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid clipboard body")
+		return
+	}
+	if len(body) > 512<<10 {
+		writeError(w, http.StatusRequestEntityTooLarge, "clipboard text too large")
+		return
+	}
+	if _, ok := s.clipboardRequest(w, r, proto.ClipboardRequest{Op: "set", Text: string(body)}); !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
 func (s *Server) fsSimple(w http.ResponseWriter, r *http.Request, op string) {
 	stream, ok := s.fsStream(w, r)
 	if !ok {

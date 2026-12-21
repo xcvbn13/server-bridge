@@ -25,7 +25,7 @@ type Config struct {
 	MaxUploadMB       int64
 }
 
-const defaultVersion = "v0.3.4"
+const defaultVersion = "v0.3.5"
 
 func loadConfig() Config {
 	return Config{
@@ -107,6 +107,8 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/devices/{id}/fs/delete", s.requireUser(s.handleFSDelete))
 	mux.HandleFunc("POST /api/devices/{id}/fs/delete", s.requireUser(s.handleFSDelete))
 	mux.HandleFunc("GET /api/devices/{id}/metrics", s.requireUser(s.handleMetrics))
+	mux.HandleFunc("GET /api/devices/{id}/clipboard", s.requireUser(s.handleClipboardGet))
+	mux.HandleFunc("POST /api/devices/{id}/clipboard", s.requireUser(s.handleClipboardSet))
 	mux.HandleFunc("GET /api/devices/{id}/latency", s.requireUser(s.handleLatency))
 	mux.HandleFunc("GET /api/devices/{id}/webrtc", s.requireUser(s.handleWebRTC))
 	mux.HandleFunc("GET /api/devices/{id}/{kind}", s.requireUser(s.handleStream))
