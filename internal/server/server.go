@@ -25,7 +25,7 @@ type Config struct {
 	MaxUploadMB       int64
 }
 
-const defaultVersion = "v0.3.1"
+const defaultVersion = "v0.3.2"
 
 func loadConfig() Config {
 	return Config{

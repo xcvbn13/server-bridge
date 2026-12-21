@@ -35,6 +35,24 @@ const TERM_THEME = {
   brightWhite: '#ffffff',
 }
 
+function copyText(text: string) {
+  const fallback = () => {
+    const el = document.createElement('textarea')
+    el.value = text
+    el.style.position = 'fixed'
+    el.style.opacity = '0'
+    document.body.appendChild(el)
+    el.select()
+    document.execCommand('copy')
+    el.remove()
+  }
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(text).catch(fallback)
+  } else {
+    fallback()
+  }
+}
+
 function renderCellSize(term: XTerm) {
   const core = term as unknown as {
     _core?: {
@@ -75,6 +93,7 @@ export default function Terminal() {
 
     let disposed = false
     let ws: WebSocket | null = null
+    let copyTimer: number | undefined
 
     const fitTerm = () => {
       if (disposed) return
@@ -103,6 +122,13 @@ export default function Terminal() {
     const resizeSub = term.onResize(sendResize)
     const dataSub = term.onData((d) => {
       if (ws?.readyState === WebSocket.OPEN) ws.send(d)
+    })
+    // Ghostty-style copy on selection: copy once selection settles.
+    const selectionSub = term.onSelectionChange(() => {
+      const text = term.getSelection()
+      window.clearTimeout(copyTimer)
+      if (!text) return
+      copyTimer = window.setTimeout(() => copyText(text), 120)
     })
 
     fitTerm()
@@ -146,6 +172,7 @@ export default function Terminal() {
 
     return () => {
       disposed = true
+      window.clearTimeout(copyTimer)
       cancelAnimationFrame(viewportRaf)
       ro.disconnect()
       window.removeEventListener('resize', onWinResize)
@@ -154,6 +181,7 @@ export default function Terminal() {
       window.removeEventListener('orientationchange', applyViewport)
       resizeSub.dispose()
       dataSub.dispose()
+      selectionSub.dispose()
       ws?.close()
       term.dispose()
     }

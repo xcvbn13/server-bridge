@@ -53,6 +53,79 @@ export default function DeviceView() {
   const qualityRef = useRef(quality)
   const refreshTimer = useRef<number | undefined>(undefined)
   const scaledRef = useRef(scaled)
+  const lastSyncedClipboard = useRef('')
+  const lastLocalClipboard = useRef('')
+  const noteTimer = useRef<number | undefined>(undefined)
+
+  function flashNote(message: string) {
+    setNote(message)
+    window.clearTimeout(noteTimer.current)
+    noteTimer.current = window.setTimeout(() => setNote(''), 1500)
+  }
+
+  function pushClipboardText(text: string) {
+    if (!text) return false
+    const rfb = rfbRef.current
+    if (rfb) {
+      if (rfb._rfbConnectionState && rfb._rfbConnectionState !== 'connected') return false
+      rfb.clipboardPasteFrom(text)
+      return true
+    }
+    const channel = inputRef.current
+    if (channel?.readyState === 'open') {
+      try {
+        channel.send(JSON.stringify({ type: 'clipboard', text }))
+        return true
+      } catch {
+        return false
+      }
+    }
+    return false
+  }
+
+  async function syncLocalClipboard(force = false, announce = false) {
+    try {
+      const text = await navigator.clipboard.readText()
+      if (!text) {
+        if (announce) flashNote('clipboard empty')
+        return false
+      }
+      if (!force && text === lastLocalClipboard.current) {
+        if (announce) flashNote('pasted')
+        return true
+      }
+      if (text === lastSyncedClipboard.current) {
+        lastLocalClipboard.current = text
+        if (announce) flashNote('pasted')
+        return true
+      }
+      if (!pushClipboardText(text)) {
+        if (announce) flashNote('not connected')
+        return false
+      }
+      lastSyncedClipboard.current = text
+      lastLocalClipboard.current = text
+      if (announce) flashNote('pasted')
+      return true
+    } catch {
+      if (announce) flashNote('clipboard blocked')
+      return false
+    }
+  }
+
+  async function lockKeyboard() {
+    const kb = (navigator as any).keyboard
+    if (!kb?.lock) return
+    try {
+      await kb.lock()
+    } catch {
+      try {
+        await kb.lock(['MetaLeft', 'MetaRight', 'OSLeft', 'OSRight', 'Escape', 'Tab', 'AltLeft', 'AltRight', 'F11'])
+      } catch {
+        /* Keyboard Lock unsupported or denied */
+      }
+    }
+  }
 
   // Keep the device status fresh so an agent that comes back triggers a connect.
   useEffect(() => {
@@ -169,8 +242,21 @@ export default function DeviceView() {
           if (!stopped && rfbRef.current === rfb) rfb.scaleViewport = scaledRef.current
         })
         rfb.focus?.()
+        void syncLocalClipboard()
       })
-      rfb.addEventListener('clipboard', (e: any) => setClipboard(e.detail?.text ?? ''))
+      rfb.addEventListener('clipboard', (e: any) => {
+        const text = e.detail?.text ?? ''
+        setClipboard(text)
+        lastSyncedClipboard.current = text
+        if (text) {
+          navigator.clipboard
+            ?.writeText(text)
+            .then(() => {
+              lastLocalClipboard.current = text
+            })
+            .catch(() => {})
+        }
+      })
       const handleDisconnect = (label: string) => {
         if (stopped || rfbRef.current !== rfb) return
         rfbRef.current = null
@@ -398,19 +484,27 @@ export default function DeviceView() {
     const blockLocal = (e: KeyboardEvent) => {
       if (document.fullscreenElement) e.preventDefault()
     }
+    const relock = () => {
+      if (document.fullscreenElement) void lockKeyboard()
+    }
     const onFs = () => {
       const active = Boolean(document.fullscreenElement)
       setFull(active)
       if (active) {
-        kb?.lock?.().catch(() => {})
+        void lockKeyboard()
         window.addEventListener('keydown', blockLocal, true)
         window.addEventListener('keyup', blockLocal, true)
+        window.addEventListener('keypress', blockLocal, true)
+        document.addEventListener('pointerdown', relock, true)
         if (videoRef.current) videoRef.current.focus({ preventScroll: true })
         else rfbRef.current?.focus?.()
+        void syncLocalClipboard()
       } else {
         kb?.unlock?.()
         window.removeEventListener('keydown', blockLocal, true)
         window.removeEventListener('keyup', blockLocal, true)
+        window.removeEventListener('keypress', blockLocal, true)
+        document.removeEventListener('pointerdown', relock, true)
       }
     }
     document.addEventListener('fullscreenchange', onFs)
@@ -418,7 +512,37 @@ export default function DeviceView() {
       document.removeEventListener('fullscreenchange', onFs)
       window.removeEventListener('keydown', blockLocal, true)
       window.removeEventListener('keyup', blockLocal, true)
+      window.removeEventListener('keypress', blockLocal, true)
+      document.removeEventListener('pointerdown', relock, true)
       kb?.unlock?.()
+    }
+  }, [])
+
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const text = e.clipboardData?.getData('text/plain') ?? ''
+      if (!text) return
+      if (pushClipboardText(text)) {
+        lastSyncedClipboard.current = text
+        lastLocalClipboard.current = text
+      }
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyV') void syncLocalClipboard()
+    }
+    const onPointerDown = (e: PointerEvent) => {
+      if (screen.current?.contains(e.target as Node)) void syncLocalClipboard()
+    }
+    const onFocus = () => void syncLocalClipboard()
+    document.addEventListener('paste', onPaste, true)
+    window.addEventListener('keydown', onKeyDown, true)
+    document.addEventListener('pointerdown', onPointerDown, true)
+    window.addEventListener('focus', onFocus)
+    return () => {
+      document.removeEventListener('paste', onPaste, true)
+      window.removeEventListener('keydown', onKeyDown, true)
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      window.removeEventListener('focus', onFocus)
     }
   }, [])
 
@@ -430,7 +554,7 @@ export default function DeviceView() {
     try {
       await screen.current?.requestFullscreen()
       // Must be called while fullscreen and inside the click's user gesture.
-      await (navigator as any).keyboard?.lock?.()
+      await lockKeyboard()
     } catch {
       /* Keyboard Lock unsupported or denied; preventDefault fallback remains */
     }
@@ -440,6 +564,7 @@ export default function DeviceView() {
     return () => {
       window.clearTimeout(refreshTimer.current)
       window.clearTimeout(qualityTimer.current)
+      window.clearTimeout(noteTimer.current)
     }
   }, [])
 
@@ -479,22 +604,16 @@ export default function DeviceView() {
   async function copyFromRemote() {
     try {
       await navigator.clipboard.writeText(clipboard)
-      setNote('copied')
+      lastSyncedClipboard.current = clipboard
+      lastLocalClipboard.current = clipboard
+      flashNote('copied')
     } catch {
-      setNote('clipboard blocked')
+      flashNote('clipboard blocked')
     }
-    setTimeout(() => setNote(''), 1500)
   }
 
   async function pasteToRemote() {
-    try {
-      const text = await navigator.clipboard.readText()
-      rfbRef.current?.clipboardPasteFrom(text)
-      setNote('pasted')
-    } catch {
-      setNote('clipboard blocked')
-    }
-    setTimeout(() => setNote(''), 1500)
+    await syncLocalClipboard(true, true)
   }
 
   return (

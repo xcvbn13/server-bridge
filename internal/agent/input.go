@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -95,14 +97,19 @@ func parseInputEvent(data []byte) (inputEvent, error) {
 	}
 }
 
+const webrtcClipboardLimit = 128 << 10
+
+var desktopClipboardWriter = writeDesktopClipboard
+
 // handleWebRTCInput keeps the original ping/pong control message and maps
-// browser mouse/keyboard events onto the desktop.
+// browser mouse/keyboard/clipboard events onto the desktop.
 func handleWebRTCInput(channel webrtcDataChannel, data []byte) error {
-	if len(data) > 4096 {
+	if len(data) > webrtcClipboardLimit {
 		return fmt.Errorf("input message too large")
 	}
 	var head struct {
-		Type string `json:"type"`
+		Type string  `json:"type"`
+		Text *string `json:"text"`
 	}
 	if err := json.Unmarshal(data, &head); err != nil {
 		return fmt.Errorf("invalid input JSON: %w", err)
@@ -110,11 +117,47 @@ func handleWebRTCInput(channel webrtcDataChannel, data []byte) error {
 	if head.Type == "ping" {
 		return channel.SendText(`{"type":"pong"}`)
 	}
+	if head.Type == "clipboard" {
+		if head.Text == nil {
+			return fmt.Errorf("clipboard needs text")
+		}
+		if len(*head.Text) > webrtcClipboardLimit-64 {
+			return fmt.Errorf("clipboard text too large")
+		}
+		return desktopClipboardWriter(*head.Text)
+	}
 	event, err := parseInputEvent(data)
 	if err != nil {
 		return err
 	}
 	return desktopInput.apply(event)
+}
+
+func writeDesktopClipboard(text string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	run := func(name string, args []string, env []string) bool {
+		if _, err := exec.LookPath(name); err != nil {
+			return false
+		}
+		cmd := exec.CommandContext(ctx, name, args...)
+		cmd.Env = env
+		cmd.Stdin = strings.NewReader(text)
+		return cmd.Run() == nil
+	}
+	if env := discoverWaylandEnv(); env != nil && run("wl-copy", nil, env) {
+		return nil
+	}
+	if display, auth := discoverX11(); display != "" {
+		env := x11Env(display, auth)
+		if run("xclip", []string{"-selection", "clipboard"}, env) {
+			return nil
+		}
+		if run("xsel", []string{"--clipboard", "--input"}, env) {
+			return nil
+		}
+	}
+	return fmt.Errorf("no desktop clipboard tool available")
 }
 
 // webrtcDataChannel is the subset of *webrtc.DataChannel used by tests.

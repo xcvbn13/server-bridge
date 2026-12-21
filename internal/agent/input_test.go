@@ -83,6 +83,27 @@ func TestHandleWebRTCInputPing(t *testing.T) {
 	}
 }
 
+func TestHandleWebRTCInputClipboard(t *testing.T) {
+	prev := desktopClipboardWriter
+	var got string
+	desktopClipboardWriter = func(text string) error {
+		got = text
+		return nil
+	}
+	defer func() { desktopClipboardWriter = prev }()
+
+	ch := &fakeChannel{}
+	if err := handleWebRTCInput(ch, []byte(`{"type":"clipboard","text":"hello remote"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got != "hello remote" {
+		t.Fatalf("clipboard text = %q", got)
+	}
+	if err := handleWebRTCInput(ch, []byte(`{"type":"clipboard"}`)); err == nil {
+		t.Fatal("clipboard without text accepted")
+	}
+}
+
 func TestHandleWebRTCInputRejectsBadEvent(t *testing.T) {
 	ch := &fakeChannel{}
 	if err := handleWebRTCInput(ch, []byte(`{"type":"move","x":2,"y":0.5}`)); err == nil {
