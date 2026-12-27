@@ -9,7 +9,8 @@ outbound WebSocket connection to the Server Bridge server.
 
 ## Features
 
-- Browser-based remote desktop through noVNC.
+- Browser-based remote desktop through WebRTC (H.264/VP9/VP8) with automatic noVNC fallback and TURN relay support.
+- WebRTC DataChannel input, clipboard, adaptive quality, reconnect, and live connection stats.
 - Interactive terminal through an agent-side PTY.
 - Remote file browser with upload, download, folder creation, and deletion.
 - On-demand CPU, memory, swap, temperature, disk, and uptime metrics.
@@ -28,20 +29,23 @@ outbound WebSocket connection to the Server Bridge server.
                          HTTPS / WSS
 Browser ───────────────────────────────► Server Bridge server
   │                                           │
-  │ noVNC, terminal, files, metrics           │ auth, RBAC, relay, Postgres
-  │                                           │
+  │ WebRTC media/input (P2P or TURN)          │ auth, RBAC, relay, Postgres
+  │ terminal, files, metrics                  │ signaling only
   └───────────────────────────────────────────┘
                           outbound WSS
                              │
                              ▼
                     Linux endpoint agent
-                    VNC, PTY, filesystem, metrics
+                    WebRTC, VNC, PTY, filesystem, metrics
 ```
 
 The server stores users, devices, ownership, sessions, groups, and audit
 records in PostgreSQL. Each endpoint keeps one outbound WebSocket connection
 to the server and multiplexes VNC, terminal, file, and metrics streams over
-that connection using yamux.
+that connection using yamux. WebRTC signaling uses the same authenticated
+yamux tunnel, while video, input, and clipboard data channel traffic go
+directly between browser and agent (or through coturn when direct ICE fails).
+The server does not carry WebRTC media.
 
 The server checks authorization when every stream is opened. A user can access
 a device when one of these rules matches:
@@ -68,10 +72,57 @@ but cannot rename or delete them.
 
 The included Compose setup binds the application to `127.0.0.1:8082`. Put a
 TLS-capable reverse proxy such as Caddy or nginx in front of it and enable
-WebSocket proxying. Disable proxy buffering and WebSocket compression; VNC
-framebuffer data is already encoded. Keep HTTP keepalive enabled. The endpoint
+WebSocket proxying (including `/api/devices/{id}/webrtc` signaling). Disable
+proxy buffering and WebSocket compression; VNC framebuffer data is already
+encoded. Keep HTTP keepalive enabled. The endpoint
 `GET /api/devices/{id}/latency` reports server-to-agent RTT; measure
 browser-to-server separately with browser DevTools or a WebSocket ping.
+
+### WebRTC and TURN
+
+Desktop sessions use WebRTC by default and automatically fall back to VNC when
+ICE, the capability handshake, or media capture fails. Older agents without the
+WebRTC capability handshake also fall back to VNC.
+
+The Compose deployment includes coturn. Set these values in `deploy/.env`:
+
+```dotenv
+STUN_URL=stun:bridge.example.com:3478
+TURN_URL=turn:bridge.example.com:3478?transport=udp,turn:bridge.example.com:3478?transport=tcp,turns:bridge.example.com:443?transport=tcp
+TURN_EXTERNAL_IP=203.0.113.10
+TURN_REALM=bridge.example.com
+TURN_SHARED_SECRET=use-a-long-random-secret
+TURN_TTL=600
+WEBRTC_FORCE_TURN=false
+WEBRTC_FORCE_VNC=false
+```
+
+`TURN_URL` and `STUN_URL` accept comma-separated URLs. The server mints
+short-lived HMAC credentials per browser/agent session from
+`TURN_SHARED_SECRET`; the shared secret never reaches the browser. Without a
+shared secret TURN is not advertised, and `WEBRTC_FORCE_TURN=true` requires
+both `TURN_URL` and `TURN_SHARED_SECRET` (the server refuses to start otherwise).
+
+coturn uses host networking, so open these ports on the server firewall and
+make sure nothing else occupies them:
+
+- `3478/udp` and `3478/tcp` — TURN/STUN.
+- `443/tcp` — TURN over TLS. Place `fullchain.pem` and `privkey.pem` in
+  `deploy/turn/certs/` (see the README there).
+- `49160-49200/udp` — TURN relay port range.
+
+Verify forced relay with `WEBRTC_FORCE_TURN=true docker compose up -d app`, then
+check that the desktop status bar shows an ICE candidate pair with `relay`.
+Revert to `false` for normal direct-or-relay operation.
+
+`WEBRTC_FORCE_VNC=true` is a runtime debugging switch: `/api/client-config`
+tells the frontend to connect with VNC first and skip WebRTC. It does not
+require a server rebuild.
+
+Clipboard sync from device to host happens only on an explicit **Copy** action
+or Ctrl/Cmd+C in the remote session, never from text selection. New agents use
+the WebRTC DataChannel with the HTTP clipboard endpoint as fallback; input and
+clipboard contents are never logged.
 
 ### Linux endpoint
 
@@ -105,6 +156,13 @@ ADMIN_USERNAME=admin
 ADMIN_PASSWORD=use-a-long-admin-password
 ALLOW_REGISTRATION=false
 MAX_UPLOAD_MB=75
+APP_VERSION=v0.4.0
+# ICE/TURN values from the WebRTC and TURN section below.
+STUN_URL=stun:bridge.example.com:3478
+TURN_URL=turn:bridge.example.com:3478?transport=udp,turn:bridge.example.com:3478?transport=tcp,turns:bridge.example.com:443?transport=tcp
+TURN_EXTERNAL_IP=203.0.113.10
+TURN_REALM=bridge.example.com
+TURN_SHARED_SECRET=use-a-long-random-secret
 ```
 
 Start the server and database:
@@ -261,7 +319,13 @@ Server environment variables:
 | `ADMIN_USERNAME` | empty | Initial administrator username. Used only when no users exist. |
 | `ADMIN_PASSWORD` | empty | Initial administrator password; minimum 8 characters. |
 | `MAX_UPLOAD_MB` | `75` | Maximum size of one file upload. Set to `0` to disable the application limit. |
-| `APP_VERSION` | `v0.3.6` | Version text shown in the web UI. Change `APP_VERSION` in `deploy/.env`, then run `docker compose up -d` to apply without rebuilding. |
+| `APP_VERSION` | `v0.4.0` | Version text shown in the web UI. Change `APP_VERSION` in `deploy/.env`, then run `docker compose up -d` to apply without rebuilding. |
+| `STUN_URL` | empty | Comma-separated STUN/STUNS URLs supplied to WebRTC peers. |
+| `TURN_URL` | empty | Comma-separated TURN/TURNS URLs supplied to WebRTC peers. |
+| `TURN_SHARED_SECRET` | empty | coturn `static-auth-secret`; used to mint short-lived per-session TURN credentials. Never sent to browsers. |
+| `TURN_TTL` | `600` | TURN credential lifetime in seconds; minimum `60`. |
+| `WEBRTC_FORCE_TURN` | `false` | Force `iceTransportPolicy: relay` for testing. Requires `TURN_URL` and `TURN_SHARED_SECRET`. |
+| `WEBRTC_FORCE_VNC` | `false` | Runtime kill switch: connect desktop sessions over VNC only. |
 
 ## Build and develop
 
@@ -340,10 +404,14 @@ sudo systemctl restart server-bridge-agent
 ## Security notes
 
 - Endpoint agents make outbound connections; VNC is bound to loopback.
+- WebRTC signaling uses short-lived, single-use session tickets bound to the authenticated user and device.
+- WebRTC media, input, and clipboard travel peer-to-peer or through authenticated coturn; the server only relays signaling.
+- TURN shared secret stays on the server; browsers receive only short-lived HMAC credentials. Do not run coturn as an open relay.
+- Input and clipboard contents are never logged.
 - Device secrets are stored as hashes on the server.
 - Passwords use Argon2id.
 - Sessions use HTTP-only cookies; keep `SECURE_COOKIES=true` behind TLS.
-- Authorization is checked for every VNC, terminal, file, and metrics stream.
+- Authorization is checked for every VNC, WebRTC signaling, terminal, file, and metrics stream.
 - Stream access and device actions are recorded in `audit_log` where implemented.
 - Keep the server behind HTTPS and do not expose PostgreSQL publicly.
 - Keep `ALLOW_REGISTRATION=false` unless open registration is intentional.

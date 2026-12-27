@@ -11,11 +11,47 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-75}
       APP_VERSION: ${APP_VERSION:-}
+      STUN_URL: ${STUN_URL:-}
+      TURN_URL: ${TURN_URL:-}
+      TURN_SHARED_SECRET: ${TURN_SHARED_SECRET:-}
+      TURN_TTL: ${TURN_TTL:-600}
+      WEBRTC_FORCE_TURN: ${WEBRTC_FORCE_TURN:-false}
+      WEBRTC_FORCE_VNC: ${WEBRTC_FORCE_VNC:-false}
     ports:
       - "127.0.0.1:8082:8082"
     restart: unless-stopped
     networks:
       - postgres_16_network
+
+  coturn:
+    image: coturn/coturn:4.6.3
+    restart: unless-stopped
+    # Host networking avoids Docker NAT for the TURN relay UDP range and
+    # TLS 443. It requires host ports 3478/443 and 49160-49200/udp to be free.
+    network_mode: host
+    volumes:
+      - ./turn/certs:/etc/coturn/certs:ro
+    command:
+      - -n
+      - --log-file=stdout
+      - --listening-port=3478
+      - --tls-listening-port=443
+      - --min-port=49160
+      - --max-port=49200
+      - --lt-cred-mech
+      - --use-auth-secret
+      - --static-auth-secret=${TURN_SHARED_SECRET:?set TURN_SHARED_SECRET in deploy/.env}
+      - --realm=${TURN_REALM:-server-bridge}
+      - --server-name=${TURN_REALM:-server-bridge}
+      - --external-ip=${TURN_EXTERNAL_IP:?set TURN_EXTERNAL_IP in deploy/.env}
+      - --cert=/etc/coturn/certs/fullchain.pem
+      - --pkey=/etc/coturn/certs/privkey.pem
+      - --no-cli
+      - --no-multicast-peers
+      - --no-loopback-peers
+      - --user-quota=12
+      - --total-quota=1200
+      - --max-bps=20000000
 
 volumes:
   pgdata:

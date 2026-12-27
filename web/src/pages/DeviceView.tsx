@@ -11,9 +11,24 @@ import { copyText } from '../clipboard'
 type DesktopTransport = 'vnc' | 'webrtc'
 type PasteMode = 'app' | 'terminal' | 'insert'
 
-// Primary transport switch. Set to 'webrtc' to restore WebRTC-first playback;
-// the other transport is used as fallback.
-const PRIMARY_TRANSPORT: DesktopTransport = 'vnc'
+type ClientConfig = { webrtc_primary: boolean; force_vnc: boolean; force_turn: boolean }
+type WebRTCCapabilities = {
+  protocol: number
+  video_codecs?: string[]
+  data_channels?: boolean
+  unreliable_move?: boolean
+  clipboard?: boolean
+  clipboard_get?: boolean
+  ice_restart?: boolean
+  stats?: boolean
+}
+type WebRTCStats = {
+  rttMs: number
+  lossPct: number
+  bitrateKbps: number
+  framesDropped: number
+  candidate: string
+}
 
 // Extended VNC clipboard sends Provide only after the server asks for it.
 // Track that moment so paste shortcuts are sent after the remote clipboard has
@@ -73,11 +88,17 @@ export default function DeviceView() {
   const { id } = useParams()
   const [device, setDevice] = useState<Device | null>(null)
   const [status, setStatus] = useState('loading')
-  const [transport, setTransport] = useState<DesktopTransport>(PRIMARY_TRANSPORT)
+  const [transport, setTransport] = useState<DesktopTransport>('webrtc')
+  const [primaryTransport, setPrimaryTransport] = useState<DesktopTransport>('webrtc')
+  const [forceVnc, setForceVnc] = useState(false)
+  const [clientConfigReady, setClientConfigReady] = useState(false)
   const [latency, setLatency] = useState<Latency | null>(null)
   const [clipboard, setClipboard] = useState('')
   const [note, setNote] = useState('')
   const [quality, setQuality] = useState(9)
+  const [fps, setFps] = useState(30)
+  const [captureScale, setCaptureScale] = useState(100)
+  const [rtcStats, setRtcStats] = useState<WebRTCStats | null>(null)
   const [scaled, setScaled] = useState(true)
   const [full, setFull] = useState(false)
   const pageRef = useRef<HTMLDivElement>(null)
@@ -86,12 +107,19 @@ export default function DeviceView() {
   const peerRef = useRef<RTCPeerConnection | null>(null)
   const signalRef = useRef<WebSocket | null>(null)
   const inputRef = useRef<RTCDataChannel | null>(null)
+  const pointerRef = useRef<RTCDataChannel | null>(null)
+  const capabilitiesRef = useRef<WebRTCCapabilities | null>(null)
+  const stopWebRTCLocalRef = useRef<(() => void) | null>(null)
+  const clipboardWaiters = useRef<Map<string, { resolve: (message: any) => void; timer: number }>>(new Map())
+  const clipboardReqID = useRef(0)
   const sendSignalRef = useRef<((message: Record<string, unknown>) => void) | null>(null)
   const qualityTimer = useRef<number | undefined>(undefined)
   const pressedKeys = useRef<Set<string>>(new Set())
   const pressedButtons = useRef<Set<number>>(new Set())
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const qualityRef = useRef(quality)
+  const fpsRef = useRef(fps)
+  const captureScaleRef = useRef(captureScale)
   const refreshTimer = useRef<number | undefined>(undefined)
   const scaledRef = useRef(scaled)
   const lastSyncedClipboard = useRef('')
@@ -116,13 +144,68 @@ export default function DeviceView() {
     setClipboard(text)
   }
 
+  function waitClipboardReply(id: string, timeoutMs: number): Promise<any | null> {
+    return new Promise((resolve) => {
+      const timer = window.setTimeout(() => {
+        clipboardWaiters.current.delete(id)
+        resolve(null)
+      }, timeoutMs)
+      clipboardWaiters.current.set(id, { resolve, timer })
+    })
+  }
+
+  function resolveClipboardWaiters(message: any) {
+    if (!message?.id) return false
+    const waiter = clipboardWaiters.current.get(message.id)
+    if (!waiter) return false
+    window.clearTimeout(waiter.timer)
+    clipboardWaiters.current.delete(message.id)
+    waiter.resolve(message)
+    return true
+  }
+
   async function getRemoteClipboard(): Promise<string> {
+    const channel = inputRef.current
+    if (channel?.readyState === 'open' && capabilitiesRef.current?.clipboard_get) {
+      const id = `get-${++clipboardReqID.current}`
+      const reply = waitClipboardReply(id, 900)
+      try {
+        channel.send(JSON.stringify({ type: 'clipboard-get', id }))
+        const message = await reply
+        if (message?.ok && typeof message.text === 'string') return message.text
+      } catch {
+        /* fall through to HTTP endpoint */
+      }
+    }
     try {
       const res = await api<{ text: string }>(`/api/devices/${id}/clipboard`)
       return res.text ?? ''
     } catch {
       return ''
     }
+  }
+
+  async function sendClipboardViaChannel(text: string): Promise<boolean | null> {
+    const channel = inputRef.current
+    if (channel?.readyState !== 'open' || !capabilitiesRef.current?.clipboard) return null
+    if (new TextEncoder().encode(text).length > 128 * 1024) return false
+    const id = `set-${++clipboardReqID.current}`
+    const reply = waitClipboardReply(id, 1200)
+    try {
+      channel.send(JSON.stringify({ type: 'clipboard', id, text }))
+    } catch {
+      const waiter = clipboardWaiters.current.get(id)
+      if (waiter) {
+        window.clearTimeout(waiter.timer)
+        clipboardWaiters.current.delete(id)
+        waiter.resolve(null)
+      }
+      return null
+    }
+    const message = await reply
+    if (message?.ok) return true
+    if (message?.ok === false) return false
+    return null
   }
 
   async function copyRemoteToHost(text: string, announce = true) {
@@ -178,12 +261,11 @@ export default function DeviceView() {
   }
 
   // Push text to the device OS clipboard through the agent (works on macOS
-  // Screen Sharing where standard VNC clipboard is not bridged) while still
-  // updating the VNC/WebRTC clipboard as fallback.
+  // Screen Sharing where standard VNC clipboard is not bridged). New agents
+  // use the reliable DataChannel; the HTTP endpoint stays as fallback.
   async function sendClipboardToRemote(text: string): Promise<boolean> {
     if (!text) return false
     const rfb = rfbRef.current
-    const channel = inputRef.current
     let transportSent = false
     let vncWait: Promise<void> | null = null
     if (rfb) {
@@ -198,13 +280,13 @@ export default function DeviceView() {
         rfb.clipboardPasteFrom(text)
         transportSent = true
       }
-    } else if (channel?.readyState === 'open') {
-      try {
-        if (text.length <= 120 * 1024) channel.send(JSON.stringify({ type: 'clipboard', text }))
-        transportSent = true
-      } catch {
-        transportSent = false
+    } else {
+      const channelResult = await sendClipboardViaChannel(text)
+      if (channelResult === true) {
+        lastRemoteClipboard.current = text
+        return true
       }
+      if (channelResult === false) return false
     }
     const agentSent = await pushClipboardToAgent(text)
     if (agentSent) {
@@ -344,6 +426,27 @@ export default function DeviceView() {
     else rfbRef.current?.focus?.()
   }
 
+  useEffect(() => {
+    let cancelled = false
+    api<ClientConfig>('/api/client-config')
+      .then((cfg) => {
+        if (cancelled) return
+        const primary: DesktopTransport = cfg.webrtc_primary ? 'webrtc' : 'vnc'
+        setPrimaryTransport(primary)
+        setForceVnc(Boolean(cfg.force_vnc))
+        setTransport(primary)
+      })
+      .catch(() => {
+        /* keep WebRTC-first default if config endpoint is temporarily unavailable */
+      })
+      .finally(() => {
+        if (!cancelled) setClientConfigReady(true)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
   async function lockKeyboard() {
     const kb = (navigator as any).keyboard
     if (!kb?.lock) return
@@ -384,43 +487,31 @@ export default function DeviceView() {
     api<Latency>(`/api/devices/${id}/latency`).then(setLatency).catch(() => setLatency(null))
   }, [device?.online, id])
 
-  // Track the device clipboard so it is ready when the user explicitly copies
-  // (Ctrl/Cmd+C or Copy remote). Selection alone never writes the host clipboard.
-  useEffect(() => {
-    if (!device?.online || !id) return
-    let stopped = false
-    let busy = false
-    const poll = async () => {
-      if (busy || document.visibilityState === 'hidden') return
-      busy = true
-      try {
-        const text = await getRemoteClipboard()
-        if (stopped || !text || text === lastRemoteClipboard.current) return
-        noteRemoteClipboard(text)
-      } finally {
-        busy = false
-      }
-    }
-    void poll()
-    const timer = window.setInterval(poll, 700)
-    return () => {
-      stopped = true
-      window.clearInterval(timer)
-    }
-  }, [device?.online, id])
+  // Device-to-host clipboard is fetched only on explicit Copy/Ctrl+C. Periodic
+  // polling is gone so mere selection never touches the host clipboard.
 
   useEffect(() => {
-    if (!device?.online || !screen.current || !id) return
+    if (!device?.online || !screen.current || !id || !clientConfigReady) return
     let stopped = false
     let timer: ReturnType<typeof setTimeout> | undefined
     let connected = false
     let closingInput = false
     let vncAttempts = 0
+    let reconnectAttempts = 0
     const host = screen.current
 
     const sendInput = (message: Record<string, unknown>) => {
       const channel = inputRef.current
       if (channel?.readyState === 'open') channel.send(JSON.stringify(message))
+    }
+    const sendPointer = (message: Record<string, unknown>) => {
+      const channel = pointerRef.current
+      if (channel?.readyState === 'open') {
+        if (channel.bufferedAmount > 64 * 1024) return
+        channel.send(JSON.stringify(message))
+        return
+      }
+      sendInput(message)
     }
     const releaseInput = () => {
       for (const code of pressedKeys.current) sendInput({ type: 'key', code, down: false })
@@ -433,6 +524,14 @@ export default function DeviceView() {
       releaseInput()
       inputRef.current?.close()
       inputRef.current = null
+      pointerRef.current?.close()
+      pointerRef.current = null
+      capabilitiesRef.current = null
+      for (const waiter of clipboardWaiters.current.values()) {
+        window.clearTimeout(waiter.timer)
+        waiter.resolve(null)
+      }
+      clipboardWaiters.current.clear()
     }
     const clearTimer = () => {
       if (timer) {
@@ -444,18 +543,22 @@ export default function DeviceView() {
 
     const teardown = () => {
       clearTimer()
+      stopWebRTCLocalRef.current?.()
+      stopWebRTCLocalRef.current = null
       closeInput()
       const rfb = rfbRef.current
       rfbRef.current = null
       rfb?.disconnect()
       videoRef.current?.pause()
       videoRef.current = null
-      signalRef.current?.close()
+      const signal = signalRef.current
       signalRef.current = null
+      signal?.close()
       peerRef.current?.close()
       peerRef.current = null
       sendSignalRef.current = null
       host.replaceChildren()
+      setRtcStats(null)
       connected = false
     }
 
@@ -514,7 +617,7 @@ export default function DeviceView() {
         rfbRef.current = null
         connected = false
         clearTimer()
-        if (!opened && !isFallback && PRIMARY_TRANSPORT === 'vnc') {
+        if (!opened && !isFallback && primaryTransport === 'vnc' && !forceVnc) {
           vncAttempts++
           if (vncAttempts >= 2) {
             vncAttempts = 0
@@ -543,14 +646,25 @@ export default function DeviceView() {
       clearTimer()
       closingInput = false
       connected = false
+      capabilitiesRef.current = null
       setStatus(reason || 'connecting WebRTC')
+      const ticket = await api<{ token: string; ice_servers?: RTCIceServer[]; force_turn?: boolean }>(
+        `/api/devices/${id}/webrtc/session`,
+        { method: 'POST' },
+      )
+      if (stopped) return
       const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-      const signal = new WebSocket(`${proto}://${location.host}/api/devices/${id}/webrtc`)
+      const signal = new WebSocket(
+        `${proto}://${location.host}/api/devices/${id}/webrtc?token=${encodeURIComponent(ticket.token)}`,
+      )
       signalRef.current = signal
       sendSignalRef.current = (message) => {
         if (signal.readyState === WebSocket.OPEN) signal.send(JSON.stringify(message))
       }
-      const pc = new RTCPeerConnection()
+      const pc = new RTCPeerConnection({
+        iceServers: ticket.ice_servers || [],
+        iceTransportPolicy: ticket.force_turn ? 'relay' : 'all',
+      })
       peerRef.current = pc
       const video = document.createElement('video')
       video.autoplay = true
@@ -561,16 +675,51 @@ export default function DeviceView() {
       host.replaceChildren(video)
       videoRef.current = video
 
+      let helloTimer = 0
+      let statsTimer = 0
+      let restoreTimer = 0
+      let graceTimer = 0
+      let signalTimer = 0
+      let restarting = false
+      let signalReconnecting = false
+      let remoteDescriptionSet = false
+      const pendingCandidates: RTCIceCandidateInit[] = []
+      let previousBytes: { bytes: number; ts: number } | null = null
+
+      const cleanupLocal = () => {
+        if (helloTimer) {
+          window.clearTimeout(helloTimer)
+          helloTimer = 0
+        }
+        if (statsTimer) {
+          window.clearInterval(statsTimer)
+          statsTimer = 0
+        }
+        if (restoreTimer) {
+          window.clearTimeout(restoreTimer)
+          restoreTimer = 0
+        }
+        if (graceTimer) {
+          window.clearTimeout(graceTimer)
+          graceTimer = 0
+        }
+        if (signalTimer) {
+          window.clearTimeout(signalTimer)
+          signalTimer = 0
+        }
+      }
+      stopWebRTCLocalRef.current = cleanupLocal
+
       const fallback = (why = 'WebRTC failed, using VNC fallback') => {
         if (stopped || peerRef.current !== pc) return
+        cleanupLocal()
         connectTransport('vnc', why, true)
       }
 
-      const channel = pc.createDataChannel('input', { ordered: true })
-      inputRef.current = channel
-      channel.onmessage = (event) => {
+      const onChannelMessage = (event: MessageEvent) => {
         try {
           const message = JSON.parse(String(event.data))
+          if (resolveClipboardWaiters(message)) return
           if (message?.type === 'error') {
             fallback(`WebRTC input failed: ${message.error || 'unknown error'} — using VNC fallback`)
           }
@@ -578,11 +727,17 @@ export default function DeviceView() {
           /* ignore malformed agent message */
         }
       }
-      channel.onclose = () => {
+      const inputChannel = pc.createDataChannel('input', { ordered: true })
+      inputRef.current = inputChannel
+      inputChannel.onmessage = onChannelMessage
+      inputChannel.onclose = () => {
         if (!closingInput && !stopped && !rfbRef.current && peerRef.current === pc) {
           fallback('WebRTC input closed, using VNC fallback')
         }
       }
+      const pointerChannel = pc.createDataChannel('pointer', { ordered: false, maxRetransmits: 0 })
+      pointerRef.current = pointerChannel
+      pointerChannel.onmessage = onChannelMessage
 
       let lastMove = 0
       const sendMove = (clientX: number, clientY: number, force = false) => {
@@ -591,7 +746,7 @@ export default function DeviceView() {
         const now = performance.now()
         if (!force && now - lastMove < 10) return
         lastMove = now
-        sendInput({ type: 'move', x: point.x, y: point.y })
+        sendPointer({ type: 'move', x: point.x, y: point.y })
       }
       video.addEventListener('pointerdown', (e) => {
         if ((e.pointerType === 'touch' && !e.isPrimary) || e.button < 0 || e.button > 4) return
@@ -667,16 +822,136 @@ export default function DeviceView() {
       })
       video.addEventListener('blur', releaseInput)
 
+      const collectStats = async () => {
+        if (stopped || peerRef.current !== pc) return
+        try {
+          const report = await pc.getStats()
+          let inbound: any = null
+          let pair: any = null
+          report.forEach((entry: any) => {
+            if (entry.type === 'inbound-rtp' && (entry.kind === 'video' || entry.mediaType === 'video')) inbound = entry
+            if (entry.type === 'candidate-pair' && entry.state === 'succeeded' && (entry.selected || entry.nominated)) {
+              pair = entry
+            }
+          })
+          if (!pair) {
+            report.forEach((entry: any) => {
+              if (!pair && entry.type === 'candidate-pair' && entry.state === 'succeeded') pair = entry
+            })
+          }
+          let rttMs = 0
+          let lossPct = 0
+          let bitrateKbps = 0
+          let framesDropped = 0
+          let candidate = ''
+          if (inbound) {
+            const received = Number(inbound.packetsReceived || 0)
+            const lost = Number(inbound.packetsLost || 0)
+            if (received + lost > 0) lossPct = (Math.max(0, lost) / (received + lost)) * 100
+            framesDropped = Number(inbound.framesDropped || 0)
+            const bytes = Number(inbound.bytesReceived || 0)
+            const now = performance.now()
+            if (previousBytes && now > previousBytes.ts) {
+              bitrateKbps = Math.max(0, Math.round(((bytes - previousBytes.bytes) * 8) / (now - previousBytes.ts)))
+            }
+            previousBytes = { bytes, ts: now }
+          }
+          if (pair) {
+            rttMs = Math.round(Number(pair.currentRoundTripTime || 0) * 1000)
+            const local = report.get(pair.localCandidateId)
+            const remote = report.get(pair.remoteCandidateId)
+            candidate = `${local?.candidateType || '?'}/${remote?.candidateType || '?'}`
+          }
+          setRtcStats({ rttMs, lossPct: Math.round(lossPct * 10) / 10, bitrateKbps, framesDropped, candidate })
+        } catch {
+          /* stats are best-effort */
+        }
+      }
+
       const markConnected = () => {
-        if (stopped || connected || rfbRef.current || peerRef.current !== pc) return
+        if (stopped || rfbRef.current || peerRef.current !== pc) return
         if (video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) return
+        const wasConnected = connected
         connected = true
+        reconnectAttempts = 0
+        restarting = false
         clearTimer()
+        if (helloTimer) {
+          window.clearTimeout(helloTimer)
+          helloTimer = 0
+        }
+        if (restoreTimer) {
+          window.clearTimeout(restoreTimer)
+          restoreTimer = 0
+        }
         setTransport('webrtc')
         setStatus('WebRTC connected')
-        video.focus({ preventScroll: true })
-        void syncLocalClipboard(true)
+        if (!statsTimer) statsTimer = window.setInterval(() => void collectStats(), 2000)
+        if (!wasConnected) {
+          video.focus({ preventScroll: true })
+          void syncLocalClipboard(true)
+        }
       }
+
+      const restartIce = async (attempt: number) => {
+        if (stopped || peerRef.current !== pc) return
+        if (attempt > 2) {
+          restarting = false
+          fallback('WebRTC reconnect failed — using VNC fallback')
+          return
+        }
+        if (restoreTimer) {
+          window.clearTimeout(restoreTimer)
+          restoreTimer = 0
+        }
+        setStatus(`reconnecting WebRTC (${attempt}/2)`)
+        try {
+          const offer = await pc.createOffer({ iceRestart: true })
+          if (stopped || peerRef.current !== pc) return
+          await pc.setLocalDescription(offer)
+          sendSignalRef.current?.({ type: 'offer', sdp: offer.sdp })
+        } catch {
+          restarting = false
+          fallback('WebRTC ICE restart failed — using VNC fallback')
+          return
+        }
+        restoreTimer = window.setTimeout(() => {
+          restoreTimer = 0
+          if (stopped || peerRef.current !== pc) return
+          const state = pc.iceConnectionState
+          if (state === 'connected' || state === 'completed') {
+            restarting = false
+            return
+          }
+          void restartIce(attempt + 1)
+        }, 6000)
+      }
+
+      const beginIceRestart = () => {
+        if (restarting || stopped || peerRef.current !== pc) return
+        restarting = true
+        void restartIce(1)
+      }
+
+      const reconnectSignaling = () => {
+        if (stopped || signalReconnecting || peerRef.current !== pc) return
+        signalReconnecting = true
+        reconnectAttempts++
+        if (reconnectAttempts > 2) {
+          signalReconnecting = false
+          fallback('WebRTC signaling lost — using VNC fallback')
+          return
+        }
+        setStatus(`reconnecting WebRTC (${reconnectAttempts}/2)`)
+        const delay = 1000 * 2 ** (reconnectAttempts - 1)
+        signalTimer = window.setTimeout(() => {
+          signalTimer = 0
+          if (stopped) return
+          signalReconnecting = false
+          connectTransport('webrtc', 'reconnecting WebRTC')
+        }, delay)
+      }
+
       video.addEventListener('loadeddata', markConnected)
       video.addEventListener('resize', markConnected)
       pc.ontrack = (event) => {
@@ -692,41 +967,124 @@ export default function DeviceView() {
         }
       }
       pc.oniceconnectionstatechange = () => {
-        if (['failed', 'closed', 'disconnected'].includes(pc.iceConnectionState)) fallback()
+        if (peerRef.current !== pc) return
+        const state = pc.iceConnectionState
+        if (state === 'connected' || state === 'completed') {
+          if (graceTimer) {
+            window.clearTimeout(graceTimer)
+            graceTimer = 0
+          }
+          if (restoreTimer) {
+            window.clearTimeout(restoreTimer)
+            restoreTimer = 0
+          }
+          restarting = false
+          if (!connected) markConnected()
+          else if (!signalReconnecting) setStatus('WebRTC connected')
+        } else if (state === 'disconnected') {
+          setStatus('reconnecting WebRTC')
+          if (!graceTimer) {
+            graceTimer = window.setTimeout(() => {
+              graceTimer = 0
+              if (peerRef.current === pc && pc.iceConnectionState === 'disconnected') beginIceRestart()
+            }, 2500)
+          }
+        } else if (state === 'failed') {
+          if (graceTimer) {
+            window.clearTimeout(graceTimer)
+            graceTimer = 0
+          }
+          beginIceRestart()
+        }
       }
       signal.onmessage = async (event) => {
         if (stopped || signalRef.current !== signal) return
-        const message = JSON.parse(event.data)
-        if (message.type === 'error') {
-          fallback(`WebRTC failed: ${message.error} — using VNC fallback`)
+        let message: any
+        try {
+          message = JSON.parse(event.data)
+        } catch {
           return
         }
-        if (message.type === 'answer') await pc.setRemoteDescription({ type: 'answer', sdp: message.sdp })
-        if (message.type === 'candidate') await pc.addIceCandidate(JSON.parse(message.candidate))
+        if (message.type === 'error') {
+          fallback(`WebRTC failed: ${message.error || 'unknown error'} — using VNC fallback`)
+          return
+        }
+        if (message.type === 'hello') {
+          if (helloTimer) {
+            window.clearTimeout(helloTimer)
+            helloTimer = 0
+          }
+          const caps = message.capabilities as WebRTCCapabilities | undefined
+          if (!caps || caps.protocol !== 2 || !caps.data_channels) {
+            fallback('agent WebRTC capabilities are not supported — using VNC fallback')
+            return
+          }
+          capabilitiesRef.current = caps
+          pc.addTransceiver('video', { direction: 'recvonly' })
+          sendSignalRef.current?.({
+            type: 'settings',
+            quality: qualityRef.current,
+            fps: fpsRef.current,
+            scale: captureScaleRef.current,
+          })
+          try {
+            const offer = await pc.createOffer()
+            if (stopped || peerRef.current !== pc) return
+            await pc.setLocalDescription(offer)
+            sendSignalRef.current?.({ type: 'offer', sdp: offer.sdp })
+          } catch (e) {
+            fallback(`WebRTC offer failed: ${(e as Error).message} — using VNC fallback`)
+          }
+          return
+        }
+        if (message.type === 'answer') {
+          try {
+            if (pc.signalingState === 'have-local-offer') {
+              await pc.setRemoteDescription({ type: 'answer', sdp: message.sdp })
+            }
+          } catch (e) {
+            fallback(`WebRTC answer failed: ${(e as Error).message} — using VNC fallback`)
+            return
+          }
+          remoteDescriptionSet = true
+          while (pendingCandidates.length) {
+            const candidate = pendingCandidates.shift()
+            if (candidate) await pc.addIceCandidate(candidate).catch(() => {})
+          }
+          return
+        }
+        if (message.type === 'candidate') {
+          try {
+            const candidate = JSON.parse(message.candidate)
+            if (remoteDescriptionSet) await pc.addIceCandidate(candidate).catch(() => {})
+            else pendingCandidates.push(candidate)
+          } catch {
+            /* ignore malformed candidate */
+          }
+        }
       }
-      signal.onerror = () => fallback()
+      signal.onerror = () => {
+        if (!stopped && signalRef.current === signal) reconnectSignaling()
+      }
       signal.onclose = () => {
-        if (signalRef.current === signal && !connected) fallback()
-      }
-      signal.onopen = async () => {
         if (stopped || signalRef.current !== signal) return
-        pc.addTransceiver('video', { direction: 'recvonly' })
-        sendSignalRef.current?.({ type: 'quality', quality: qualityRef.current })
-        const offer = await pc.createOffer()
-        await pc.setLocalDescription(offer)
-        signal.send(JSON.stringify({ type: 'offer', sdp: offer.sdp }))
+        reconnectSignaling()
       }
-      timer = setTimeout(() => fallback(), 5000)
+      helloTimer = window.setTimeout(() => {
+        if (stopped || peerRef.current !== pc || capabilitiesRef.current) return
+        fallback('WebRTC capability handshake failed — using VNC fallback')
+      }, 3500)
+      timer = setTimeout(() => fallback('WebRTC connect timeout — using VNC fallback'), 8000)
     }
 
-    connectTransport(PRIMARY_TRANSPORT)
+    connectTransport(primaryTransport)
 
     return () => {
       stopped = true
       window.removeEventListener('blur', releaseInput)
       teardown()
     }
-  }, [device?.online, id])
+  }, [device?.online, id, clientConfigReady, primaryTransport, forceVnc])
 
   useEffect(() => {
     const kb = (navigator as any).keyboard
@@ -843,13 +1201,23 @@ export default function DeviceView() {
     }
   }, [])
 
+  function sendWebRTCSettings() {
+    if (transport !== 'webrtc') return
+    window.clearTimeout(qualityTimer.current)
+    qualityTimer.current = window.setTimeout(() => {
+      sendSignalRef.current?.({
+        type: 'settings',
+        quality: qualityRef.current,
+        fps: fpsRef.current,
+        scale: captureScaleRef.current,
+      })
+    }, 150)
+  }
+
   function applyQuality(q: number) {
     setQuality(q)
     qualityRef.current = q
-    if (transport === 'webrtc') {
-      window.clearTimeout(qualityTimer.current)
-      qualityTimer.current = window.setTimeout(() => sendSignalRef.current?.({ type: 'quality', quality: q }), 150)
-    }
+    sendWebRTCSettings()
     const rfb = rfbRef.current
     if (rfb) {
       rfb.qualityLevel = q - 1
@@ -867,6 +1235,18 @@ export default function DeviceView() {
         }
       }, 250)
     }
+  }
+
+  function applyFps(value: number) {
+    setFps(value)
+    fpsRef.current = value
+    sendWebRTCSettings()
+  }
+
+  function applyCaptureScale(value: number) {
+    setCaptureScale(value)
+    captureScaleRef.current = value
+    sendWebRTCSettings()
   }
 
   function toggleScale() {
@@ -911,20 +1291,47 @@ export default function DeviceView() {
           Quality <input type="range" min={1} max={10} value={quality} onChange={(e) => applyQuality(Number(e.target.value))} />
           <span className="muted">{quality}</span>
         </label>
-        <button className="ghost" disabled={!clipboard} onClick={copyFromRemote} title="Copy the remote clipboard">
+        {transport === 'webrtc' && (
+          <>
+            <label className="range" title="WebRTC capture frame rate">
+              FPS
+              <select value={fps} onChange={(e) => applyFps(Number(e.target.value))}>
+                <option value={15}>15</option>
+                <option value={24}>24</option>
+                <option value={30}>30</option>
+                <option value={60}>60</option>
+              </select>
+            </label>
+            <label className="range" title="WebRTC capture resolution scale">
+              Capture
+              <select value={captureScale} onChange={(e) => applyCaptureScale(Number(e.target.value))}>
+                <option value={100}>100%</option>
+                <option value={75}>75%</option>
+                <option value={50}>50%</option>
+              </select>
+            </label>
+          </>
+        )}
+        <button type="button" className="ghost" disabled={!device?.online} onClick={copyFromRemote} title="Copy the remote clipboard">
           Copy
         </button>
-        <button className="ghost" onClick={() => pasteToRemote('app')} title="Send the local clipboard to the remote (Ctrl+V)">
+        <button type="button" className="ghost" onClick={() => pasteToRemote('app')} title="Send the local clipboard to the remote (Ctrl+V)">
           Paste
         </button>
         <Link to={`/devices/${id}/terminal`} className="bar-link"><Icon name="terminal" size={15} />Terminal</Link>
         <Link to={`/devices/${id}/files`} className="bar-link"><Icon name="folder" size={15} />Files</Link>
-        <span className="bar-status">{note || status}{latency && ` · server→agent ${latency.server_agent_ms}ms`}{` · ${transport}`}</span>
+        <span className="bar-status">
+          {note || status}
+          {latency && ` · server→agent ${latency.server_agent_ms}ms`}
+          {` · ${transport}`}
+          {transport === 'webrtc' && rtcStats &&
+            ` · RTT ${rtcStats.rttMs}ms · loss ${rtcStats.lossPct}% · ${rtcStats.bitrateKbps}kbps · drop ${rtcStats.framesDropped} · ICE ${rtcStats.candidate}`}
+        </span>
       </header>
       <div className="screen" ref={screen} />
       {full && (
         <div className="desk-overlay">
-          <button type="button" className="desk-btn" disabled={!clipboard} onClick={copyFromRemote}>
+          <button type="button" className="desk-btn" disabled={!device?.online} onClick={copyFromRemote}>
             Copy remote
           </button>
           <button type="button" className="desk-btn" onClick={() => pasteToRemote('app')} title="Paste to normal apps (Ctrl+V)">

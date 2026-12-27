@@ -1,7 +1,7 @@
 # Roadmap
 
 Decisions are locked here so implementation never needs to stop and ask.
-Status: **v0.1 core complete** — the whole flow works end to end.
+Status: **v0.4 WebRTC transport complete** — WebRTC primary with VNC fallback and TURN relay.
 
 ## Done
 
@@ -15,13 +15,25 @@ Status: **v0.1 core complete** — the whole flow works end to end.
   path jail, no external filebrowser dependency.
 - **P6 Installer driver** — `install.sh` auto-detects Wayland/X11, configures a
   loopback-only VNC server, enrolls, installs systemd units.
+- **P7 WebRTC transport** — WebRTC primary desktop transport with automatic VNC
+  fallback; server-relayed signaling over the yamux tunnel with single-use
+  session tickets; SDP/candidate validation and signaling rate limits;
+  capability handshake with old-agent fallback; ICE/TURN with coturn REST
+  credentials and force-TURN testing; H.264/VP9/VP8 capture, quality/FPS/scale
+  controls, adaptive bitrate, reconnect/ICE restart, and live stats; reliable
+  input and unordered pointer DataChannels; clipboard over the DataChannel with
+  HTTP fallback and explicit Copy-only device-to-host sync.
 
 ## Network optimization
 
 - WebSocket relay disables per-message compression for already-encoded VNC data.
 - Agent yamux keepalive stays enabled on both sides.
 - `GET /api/devices/{id}/latency` measures server-to-agent RTT.
-- Deployment remains relay-first. WebRTC direct media/input path is deferred until signaling, authorization, ICE policy, and relay fallback are specified.
+- WebRTC is the primary desktop transport; media, input, and clipboard stay
+  peer-to-peer or relay through coturn. The server remains media-free and only
+  relays WebRTC signaling over the authenticated yamux stream.
+- VNC over the agent tunnel is the automatic fallback when WebRTC fails, when
+  the agent lacks the capability handshake, or when `WEBRTC_FORCE_VNC=true`.
 
 ## Next, in order
 
@@ -40,7 +52,6 @@ Status: **v0.1 core complete** — the whole flow works end to end.
 
 ## Non-goals
 
-- WebRTC / TURN. VNC over the agent tunnel is enough.
 - Storing user private keys on the server.
 - Non-Linux agents.
 
@@ -52,8 +63,8 @@ Status: **v0.1 core complete** — the whole flow works end to end.
 | Web | React + Vite + TypeScript |
 | Server DB | Postgres |
 | Agent storage | JSON config `/etc/server-bridge/agent.json` (0600) |
-| Transport | one outbound WSS + yamux multiplex |
-| Desktop | noVNC ↔ `wayvnc` (Wayland) / `x11vnc` (X11), loopback only |
+| Transport | one outbound WSS + yamux multiplex; WebRTC signaling over yamux, media P2P/TURN |
+| Desktop | WebRTC primary; noVNC fallback to `wayvnc` (Wayland) / `x11vnc` (X11), loopback only |
 | Terminal | agent-side PTY shell, not sshd |
 | Files | JSON-over-yamux protocol, path-jailed |
 | License | AGPL-3.0 |

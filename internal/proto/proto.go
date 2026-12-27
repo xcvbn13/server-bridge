@@ -43,15 +43,55 @@ func NormalizeTerminalSize(cols, rows int) (int, int) {
 	return cols, rows
 }
 
+// ClipboardLimit is the single UTF-8 byte limit shared by signaling, HTTP
+// fallback, and DataChannel clipboard paths.
+const ClipboardLimit = 128 << 10
+
+// ICEServer is the wire form of an RTCIceServer entry.
+type ICEServer struct {
+	URLs       []string `json:"urls"`
+	Username   string   `json:"username,omitempty"`
+	Credential string   `json:"credential,omitempty"`
+}
+
+// WebRTCCapabilities is sent by the agent after the session handshake.
+type WebRTCCapabilities struct {
+	Protocol       int      `json:"protocol"`
+	VideoCodecs    []string `json:"video_codecs,omitempty"`
+	DataChannels   bool     `json:"data_channels"`
+	UnreliableMove bool     `json:"unreliable_move"`
+	Clipboard      bool     `json:"clipboard"`
+	ClipboardGet   bool     `json:"clipboard_get"`
+	IceRestart     bool     `json:"ice_restart"`
+	Stats          bool     `json:"stats"`
+	Quality        bool     `json:"quality"`
+	FPS            bool     `json:"fps"`
+	Scale          bool     `json:"scale"`
+}
+
 // WebRTCMessage carries signaling data over the authenticated yamux tunnel.
 type WebRTCMessage struct {
-	Type      string `json:"type"`
-	SessionID string `json:"session_id"`
-	SDP       string `json:"sdp,omitempty"`
-	Candidate string `json:"candidate,omitempty"`
-	Quality   int    `json:"quality,omitempty"`
-	Error     string `json:"error,omitempty"`
+	Type         string              `json:"type"`
+	SessionID    string              `json:"session_id,omitempty"`
+	Protocol     int                 `json:"protocol,omitempty"`
+	SDP          string              `json:"sdp,omitempty"`
+	Candidate    string              `json:"candidate,omitempty"`
+	Quality      int                 `json:"quality,omitempty"`
+	FPS          int                 `json:"fps,omitempty"`
+	Scale        int                 `json:"scale,omitempty"`
+	Error        string              `json:"error,omitempty"`
+	ICEServers   []ICEServer         `json:"ice_servers,omitempty"`
+	ForceTurn    bool                `json:"force_turn,omitempty"`
+	Capabilities *WebRTCCapabilities `json:"capabilities,omitempty"`
 }
+
+const (
+	WebRTCProtocolVersion = 2
+	MinWebRTCFPS          = 5
+	MaxWebRTCFPS          = 60
+	MinWebRTCScale        = 25
+	MaxWebRTCScale        = 100
+)
 
 // FSRequest is the first JSON line of a "files" stream request.
 type FSRequest struct {
