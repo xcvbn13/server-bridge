@@ -730,6 +730,7 @@ export default function DeviceView() {
       const inputChannel = pc.createDataChannel('input', { ordered: true })
       inputRef.current = inputChannel
       inputChannel.onmessage = onChannelMessage
+      inputChannel.onopen = () => markConnected()
       inputChannel.onclose = () => {
         if (!closingInput && !stopped && !rfbRef.current && peerRef.current === pc) {
           fallback('WebRTC input closed, using VNC fallback')
@@ -871,6 +872,7 @@ export default function DeviceView() {
       const markConnected = () => {
         if (stopped || rfbRef.current || peerRef.current !== pc) return
         if (video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) return
+        if (inputChannel.readyState !== 'open') return
         const wasConnected = connected
         connected = true
         reconnectAttempts = 0
@@ -962,7 +964,7 @@ export default function DeviceView() {
         timer = setTimeout(() => fallback('WebRTC has no video frames, using VNC fallback'), 5000)
       }
       pc.onicecandidate = (event) => {
-        if (peerRef.current === pc && event.candidate && signal.readyState === WebSocket.OPEN) {
+        if (peerRef.current === pc && event.candidate?.candidate && signal.readyState === WebSocket.OPEN) {
           signal.send(JSON.stringify({ type: 'candidate', candidate: JSON.stringify(event.candidate) }))
         }
       }

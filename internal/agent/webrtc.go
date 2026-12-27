@@ -339,7 +339,7 @@ func runWebRTC(stream net.Conn, br *bufio.Reader, captureMode, streamSessionID s
 					return
 				}
 				captureStarted = true
-				go monitorSenderFeedback(sender, ctrl, codec, runDone)
+				go monitorSenderFeedback(sender, ctrl, runDone)
 				go watchCaptureResize(ctrl, captureMode, runDone)
 			}
 		case "candidate":
@@ -479,11 +479,12 @@ func newWebRTCPeer(writer *webRTCWriter, codec string, iceServers []proto.ICESer
 	return pc, track, sender, nil
 }
 
-func monitorSenderFeedback(sender *webrtc.RTPSender, ctrl *captureController, codec string, done <-chan struct{}) {
+func monitorSenderFeedback(sender *webrtc.RTPSender, ctrl *captureController, done <-chan struct{}) {
 	if sender == nil {
 		return
 	}
-	var lastDrop, lastRaise time.Time
+	lastDrop := time.Time{}
+	lastRaise := time.Now()
 	lossSamples, cleanSamples := 0, 0
 	for {
 		select {
@@ -508,16 +509,10 @@ func monitorSenderFeedback(sender *webrtc.RTPSender, ctrl *captureController, co
 						lossSamples = 0
 					}
 				}
-			case *rtcp.ReceiverEstimatedMaximumBitrate:
-				targetKbps, _ := webRTCQuality(ctrl.currentQuality(), codec)
-				if p.Bitrate > 0 && float64(p.Bitrate)/1000 < float64(targetKbps)*7/10 {
-					lossSamples++
-					cleanSamples = 0
-				}
 			}
 		}
 		now := time.Now()
-		if lossSamples > 0 && now.Sub(lastDrop) > 2*time.Second {
+		if lossSamples >= 2 && now.Sub(lastDrop) > 2*time.Second {
 			q := ctrl.currentQuality()
 			if q > 2 {
 				if err := ctrl.adapt(q - 1); err == nil {
@@ -629,6 +624,7 @@ func encoderArgsWith(settings webRTCSettings, codec string) []string {
 			"-b:v", rate,
 			"-crf", strconv.Itoa(crf),
 			"-g", gop,
+			"-strict", "experimental",
 		}
 	}
 	return []string{
