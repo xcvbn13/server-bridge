@@ -1,25 +1,10 @@
 services:
-  db:
-    image: postgres:16-alpine
-    environment:
-      POSTGRES_USER: server-bridge
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-server-bridge}
-      POSTGRES_DB: server-bridge
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U server-bridge"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
-    restart: unless-stopped
-
   app:
     build:
       context: ..
       dockerfile: deploy/server.Dockerfile
     environment:
-      DATABASE_URL: postgres://server-bridge:${POSTGRES_PASSWORD:-server-bridge}@db:5432/server-bridge?sslmode=disable
+      DATABASE_URL: postgres://server-bridge:${POSTGRES_PASSWORD:-server-bridge}@postgres_16:5432/server-bridge?sslmode=disable
       SECURE_COOKIES: "true"
       ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-false}
       ADMIN_USERNAME: ${ADMIN_USERNAME:-}
@@ -28,10 +13,14 @@ services:
       APP_VERSION: ${APP_VERSION:-}
     ports:
       - "127.0.0.1:8082:8082"
-    depends_on:
-      db:
-        condition: service_healthy
     restart: unless-stopped
+    networks:
+      - postgres_16_network
 
 volumes:
   pgdata:
+
+networks:
+  postgres_16_network:
+    external: true
+    name: postgres_16_network
