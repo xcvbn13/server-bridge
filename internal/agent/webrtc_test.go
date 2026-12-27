@@ -60,9 +60,14 @@ func TestWebRTCQuality(t *testing.T) {
 	for _, arg := range wf {
 		joined += arg + " "
 	}
-	for _, want := range []string{"-c libx264 ", "-p crf=16 ", "-p b=14500k ", "-p maxrate=14500k ", "-p x264-params=repeat-headers=1 ", "-f rtp://127.0.0.1:5004 "} {
+	for _, want := range []string{"-t -D -F fps=30 ", "-c libx264 ", "-p crf=16 ", "-p b=14500k ", "-p maxrate=14500k ", "-p x264-params=repeat-headers=1 ", "-f rtp://127.0.0.1:5004 "} {
 		if !contains(joined, want) {
 			t.Fatalf("wf-recorder args %q missing %q", joined, want)
+		}
+	}
+	for _, bad := range []string{" -y ", " -r "} {
+		if contains(joined, bad) {
+			t.Fatalf("wf-recorder args %q use unsupported flag %q", joined, bad)
 		}
 	}
 	if contains(joined, "b:v=") {

@@ -654,7 +654,7 @@ func wfRecorderArgsWith(settings webRTCSettings, codec string, port int) []strin
 	bitrateKbps, crf := webRTCQuality(settings.Quality, codec)
 	rate := strconv.Itoa(bitrateKbps) + "k"
 	gop := strconv.Itoa(settings.FPS * 2)
-	args := []string{"-y", "-r", strconv.Itoa(settings.FPS)}
+	args := []string{"-t", "-D", "-F", "fps=" + strconv.Itoa(settings.FPS)}
 	switch codec {
 	case "vp8":
 		args = append(args, "-c", "libvpx",
@@ -1079,10 +1079,18 @@ func discoverWaylandEnv() []string {
 		}
 		for _, file := range files {
 			name := file.Name()
-			if strings.HasPrefix(name, "wayland-") && !strings.HasSuffix(name, ".lock") {
-				env := setEnv(os.Environ(), "XDG_RUNTIME_DIR", dir)
-				return setEnv(env, "WAYLAND_DISPLAY", name)
+			if !strings.HasPrefix(name, "wayland-") || strings.HasSuffix(name, ".lock") {
+				continue
 			}
+			// Stale sockets from ended sessions make wf-recorder fail with
+			// "Connection refused"; only return a display that accepts clients.
+			conn, err := net.DialTimeout("unix", dir+"/"+name, 200*time.Millisecond)
+			if err != nil {
+				continue
+			}
+			_ = conn.Close()
+			env := setEnv(os.Environ(), "XDG_RUNTIME_DIR", dir)
+			return setEnv(env, "WAYLAND_DISPLAY", name)
 		}
 	}
 	return nil

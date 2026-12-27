@@ -30,7 +30,7 @@ func TestEncoderArgsSettings(t *testing.T) {
 		}
 	}
 	wf := strings.Join(wfRecorderArgsWith(settings, "vp9", 5004), " ")
-	for _, want := range []string{"-r 15", "-c libvpx-vp9", "-p g=30", "-f rtp://127.0.0.1:5004"} {
+	for _, want := range []string{"-t -D -F fps=15", "-c libvpx-vp9", "-p g=30", "-f rtp://127.0.0.1:5004"} {
 		if !strings.Contains(wf, want) {
 			t.Errorf("vp9 wf-recorder args %q missing %q", wf, want)
 		}
