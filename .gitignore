@@ -6,3 +6,4 @@ bin/
 deploy/.env
 internal/server/downloads/*
 !internal/server/downloads/.gitkeep
+deploy/turn/certs/*.pem

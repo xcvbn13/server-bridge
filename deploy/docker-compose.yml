@@ -29,6 +29,10 @@ services:
     # Host networking avoids Docker NAT for the TURN relay UDP range and
     # TLS 443. It requires host ports 3478/443 and 49160-49200/udp to be free.
     network_mode: host
+    # Bypass the image entrypoint: it shell-evals every argument, which turns
+    # -n into an empty argument and can mangle secrets.
+    entrypoint: ["turnserver"]
+    user: "0:0"
     volumes:
       - ./turn/certs:/etc/coturn/certs:ro
     command:
@@ -38,7 +42,6 @@ services:
       - --tls-listening-port=443
       - --min-port=49160
       - --max-port=49200
-      - --lt-cred-mech
       - --use-auth-secret
       - --static-auth-secret=${TURN_SHARED_SECRET:?set TURN_SHARED_SECRET in deploy/.env}
       - --realm=${TURN_REALM:-server-bridge}
@@ -46,9 +49,10 @@ services:
       - --external-ip=${TURN_EXTERNAL_IP:?set TURN_EXTERNAL_IP in deploy/.env}
       - --cert=/etc/coturn/certs/fullchain.pem
       - --pkey=/etc/coturn/certs/privkey.pem
+      - --proc-user=nobody
+      - --proc-group=nogroup
       - --no-cli
       - --no-multicast-peers
-      - --no-loopback-peers
       - --user-quota=12
       - --total-quota=1200
       - --max-bps=20000000
