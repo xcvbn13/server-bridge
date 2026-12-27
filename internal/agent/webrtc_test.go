@@ -1,6 +1,9 @@
 package agent
 
-import "testing"
+import (
+	"bytes"
+	"testing"
+)
 
 func TestParseXorgArgs(t *testing.T) {
 	display, auth := parseXorgArgs("/usr/lib/xorg/Xorg -display :1 -auth /run/user/1000/xauth_abc vt7")
@@ -26,6 +29,12 @@ func TestCodecFromOffer(t *testing.T) {
 	}
 	if got := codecFromOffer("a=rtpmap:96 VP8/90000"); got != "vp8" {
 		t.Fatalf("codec from VP8 offer = %q", got)
+	}
+	if got := codecFromOffer("a=rtpmap:120 VP8/90000\r\na=rtpmap:121 VP9/90000\r\n"); got != "vp8" {
+		t.Fatalf("codec from VP8+VP9 offer = %q", got)
+	}
+	if got := codecFromOffer("a=rtpmap:121 VP9/90000"); got != "vp9" {
+		t.Fatalf("codec from VP9-only offer = %q", got)
 	}
 }
 
@@ -107,4 +116,60 @@ func envValue(env []string, key string) string {
 		}
 	}
 	return ""
+}
+
+func TestH264FragmentPayloads(t *testing.T) {
+	data := bytes.Repeat([]byte{0x5a}, 3000)
+	fu := append([]byte{0x7c, 0x85}, data...) // FU-A start, type 5
+	parts := h264FragmentPayloads("h264", fu, maxRTPPayload)
+	if len(parts) != 3 {
+		t.Fatalf("FU-A parts = %d, want 3", len(parts))
+	}
+	var rebuilt []byte
+	for i, part := range parts {
+		if len(part) > maxRTPPayload {
+			t.Fatalf("part %d len = %d", i, len(part))
+		}
+		if part[0] != 0x7c || part[1]&0x1f != 5 {
+			t.Fatalf("part %d header = %x %x", i, part[0], part[1])
+		}
+		if got, want := part[1]&0x80 != 0, i == 0; got != want {
+			t.Fatalf("part %d start bit = %v, want %v", i, got, want)
+		}
+		if part[1]&0x40 != 0 {
+			t.Fatalf("part %d unexpectedly ends NAL", i)
+		}
+		rebuilt = append(rebuilt, part[2:]...)
+	}
+	if !bytes.Equal(rebuilt, data) {
+		t.Fatal("FU-A payload changed after refragmentation")
+	}
+
+	end := append([]byte{0x7c, 0x45}, data[:1300]...) // FU-A end, type 5
+	parts = h264FragmentPayloads("h264", end, maxRTPPayload)
+	if len(parts) != 2 || parts[0][1]&0x40 != 0 || parts[1][1]&0x40 == 0 {
+		t.Fatalf("FU-A end split = %d, bits %x %x", len(parts), parts[0][1], parts[1][1])
+	}
+
+	nal := append([]byte{0x65}, data...) // single IDR NAL
+	parts = h264FragmentPayloads("h264", nal, maxRTPPayload)
+	if len(parts) != 3 {
+		t.Fatalf("single NAL parts = %d, want 3", len(parts))
+	}
+	if parts[0][1]&0x80 == 0 || parts[len(parts)-1][1]&0x40 == 0 {
+		t.Fatal("single NAL split missing start/end bits")
+	}
+	var single []byte
+	for _, part := range parts {
+		if len(part) > maxRTPPayload {
+			t.Fatalf("single part len = %d", len(part))
+		}
+		single = append(single, part[2:]...)
+	}
+	if !bytes.Equal(single, data) {
+		t.Fatal("single NAL payload changed after fragmentation")
+	}
+	if got := h264FragmentPayloads("vp8", fu[:20], maxRTPPayload); len(got) != 1 || !bytes.Equal(got[0], fu[:20]) {
+		t.Fatal("non-H264 payload was modified")
+	}
 }

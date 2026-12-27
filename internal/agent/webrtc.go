@@ -84,6 +84,7 @@ type captureController struct {
 	quality  int
 	proc     *captureProcess
 	stopped  bool
+	ready    bool
 }
 
 func newCaptureController(track *webrtc.TrackLocalStaticRTP, mode string, settings webRTCSettings, codec string, notify func(string)) *captureController {
@@ -94,6 +95,7 @@ func (c *captureController) start() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.quality = c.settings.Quality
+	c.ready = true
 	return c.restartLocked()
 }
 
@@ -127,6 +129,9 @@ func (c *captureController) request(settings webRTCSettings) error {
 	}
 	c.settings = settings
 	c.quality = settings.Quality
+	if !c.ready {
+		return nil
+	}
 	return c.restartLocked()
 }
 
@@ -152,6 +157,9 @@ func (c *captureController) adapt(quality int) error {
 		return nil
 	}
 	c.quality = quality
+	if !c.ready {
+		return nil
+	}
 	return c.restartLocked()
 }
 
@@ -235,6 +243,7 @@ func runWebRTC(stream net.Conn, br *bufio.Reader, captureMode, streamSessionID s
 	captureStarted := false
 	codec := "vp8"
 	var settingsTimer *time.Timer
+	var connected chan struct{}
 	runDone := make(chan struct{})
 	defer func() {
 		close(runDone)
@@ -306,6 +315,13 @@ func runWebRTC(stream net.Conn, br *bufio.Reader, captureMode, streamSessionID s
 					_ = writer.send(proto.WebRTCMessage{Type: "error", Error: "webrtc peer: " + err.Error()})
 					return
 				}
+				connected = make(chan struct{})
+				var once sync.Once
+				pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
+					if state == webrtc.PeerConnectionStateConnected {
+						once.Do(func() { close(connected) })
+					}
+				})
 			}
 			if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: message.SDP}); err != nil {
 				log.Printf("webrtc offer: %v", err)
@@ -333,14 +349,21 @@ func runWebRTC(stream net.Conn, br *bufio.Reader, captureMode, streamSessionID s
 			}
 			if !captureStarted {
 				ctrl = newCaptureController(video, captureMode, desired, codec, notify)
-				if err := ctrl.start(); err != nil {
-					log.Printf("webrtc capture: %v", err)
-					_ = writer.send(proto.WebRTCMessage{Type: "error", Error: "webrtc capture: " + err.Error()})
-					return
-				}
 				captureStarted = true
-				go monitorSenderFeedback(sender, ctrl, runDone)
-				go watchCaptureResize(ctrl, captureMode, runDone)
+				go func() {
+					select {
+					case <-connected:
+					case <-runDone:
+						return
+					}
+					if err := ctrl.start(); err != nil {
+						log.Printf("webrtc capture: %v", err)
+						notify("webrtc capture: " + err.Error())
+						return
+					}
+					go monitorSenderFeedback(sender, ctrl, runDone)
+					go watchCaptureResize(ctrl, captureMode, runDone)
+				}()
 			}
 		case "candidate":
 			var candidate webrtc.ICECandidateInit
@@ -384,6 +407,8 @@ func codecFromOffer(sdp string) string {
 	switch {
 	case strings.Contains(upper, "H264/90000"):
 		return "h264"
+	case strings.Contains(upper, "VP8/90000"):
+		return "vp8"
 	case strings.Contains(upper, "VP9/90000"):
 		return "vp9"
 	default:
@@ -407,12 +432,8 @@ func newWebRTCPeer(writer *webRTCWriter, codec string, iceServers []proto.ICESer
 	if forceTurn {
 		config.ICETransportPolicy = webrtc.ICETransportPolicyRelay
 	}
-	api := webrtc.NewAPI()
-	pc, err := api.NewPeerConnection(config)
-	if err != nil {
-		return nil, nil, nil, err
-	}
 	capability := webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeVP8, ClockRate: 90000}
+	payloadType := webrtc.PayloadType(96)
 	switch codec {
 	case "h264":
 		capability = webrtc.RTPCodecCapability{
@@ -420,12 +441,43 @@ func newWebRTCPeer(writer *webRTCWriter, codec string, iceServers []proto.ICESer
 			ClockRate:   90000,
 			SDPFmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f",
 		}
+		payloadType = 102
 	case "vp9":
 		capability = webrtc.RTPCodecCapability{
 			MimeType:    webrtc.MimeTypeVP9,
 			ClockRate:   90000,
 			SDPFmtpLine: "profile-id=0",
 		}
+		payloadType = 98
+	}
+	capability.RTCPFeedback = []webrtc.RTCPFeedback{
+		{Type: "goog-remb"},
+		{Type: "ccm", Parameter: "fir"},
+		{Type: "nack"},
+		{Type: "nack", Parameter: "pli"},
+		{Type: "transport-cc"},
+	}
+	engine := &webrtc.MediaEngine{}
+	if err := engine.RegisterCodec(webrtc.RTPCodecParameters{
+		RTPCodecCapability: capability,
+		PayloadType:        payloadType,
+	}, webrtc.RTPCodecTypeVideo); err != nil {
+		return nil, nil, nil, err
+	}
+	if err := engine.RegisterCodec(webrtc.RTPCodecParameters{
+		RTPCodecCapability: webrtc.RTPCodecCapability{
+			MimeType:    webrtc.MimeTypeRTX,
+			ClockRate:   90000,
+			SDPFmtpLine: fmt.Sprintf("apt=%d", payloadType),
+		},
+		PayloadType: payloadType + 1,
+	}, webrtc.RTPCodecTypeVideo); err != nil {
+		return nil, nil, nil, err
+	}
+	api := webrtc.NewAPI(webrtc.WithMediaEngine(engine))
+	pc, err := api.NewPeerConnection(config)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	track, err := webrtc.NewTrackLocalStaticRTP(capability, "video", "server-bridge")
 	if err != nil {
@@ -483,7 +535,7 @@ func monitorSenderFeedback(sender *webrtc.RTPSender, ctrl *captureController, do
 	if sender == nil {
 		return
 	}
-	lastDrop := time.Time{}
+	lastDrop := time.Now()
 	lastRaise := time.Now()
 	lossSamples, cleanSamples := 0, 0
 	for {
@@ -496,20 +548,26 @@ func monitorSenderFeedback(sender *webrtc.RTPSender, ctrl *captureController, do
 		if err != nil {
 			return
 		}
+		sampleLoss, sampleClean := false, false
 		for _, packet := range packets {
 			switch p := packet.(type) {
 			case *rtcp.ReceiverReport:
 				for _, report := range p.Reports {
 					loss := float64(report.FractionLost) / 256.0
 					if loss > 0.05 {
-						lossSamples++
-						cleanSamples = 0
+						sampleLoss = true
 					} else if loss < 0.01 {
-						cleanSamples++
-						lossSamples = 0
+						sampleClean = true
 					}
 				}
 			}
+		}
+		if sampleLoss {
+			lossSamples++
+			cleanSamples = 0
+		} else if sampleClean {
+			cleanSamples++
+			lossSamples = 0
 		}
 		now := time.Now()
 		if lossSamples >= 2 && now.Sub(lastDrop) > 2*time.Second {
@@ -691,7 +749,8 @@ func startX11Capture(track *webrtc.TrackLocalStaticRTP, settings webRTCSettings,
 	}
 	env := x11Env(display, auth)
 	size := x11Size(env)
-	return startRTPCapture(track, func(port int) *exec.Cmd {
+	bitrateKbps, _ := webRTCQuality(settings.Quality, codec)
+	return startRTPCapture(track, bitrateKbps, codec, func(port int) *exec.Cmd {
 		args := []string{"-loglevel", "error", "-f", "x11grab"}
 		if size != "" {
 			args = append(args, "-video_size", size)
@@ -701,7 +760,7 @@ func startX11Capture(track *webrtc.TrackLocalStaticRTP, settings webRTCSettings,
 			args = append(args, "-vf", scaleFilter(settings.Scale))
 		}
 		args = append(args, encoderArgsWith(settings, codec)...)
-		args = append(args, "-f", "rtp", fmt.Sprintf("rtp://127.0.0.1:%d", port))
+		args = append(args, "-pkt_size", "1200", "-f", "rtp", fmt.Sprintf("rtp://127.0.0.1:%d", port))
 		cmd := exec.Command("ffmpeg", args...)
 		cmd.Env = env
 		return cmd
@@ -710,8 +769,9 @@ func startX11Capture(track *webrtc.TrackLocalStaticRTP, settings webRTCSettings,
 
 func startWaylandCapture(track *webrtc.TrackLocalStaticRTP, settings webRTCSettings, codec string, notify func(string)) (*captureProcess, error) {
 	env := discoverWaylandEnv()
+	bitrateKbps, _ := webRTCQuality(settings.Quality, codec)
 	if _, err := exec.LookPath("wf-recorder"); err == nil && env != nil {
-		return startRTPCapture(track, func(port int) *exec.Cmd {
+		return startRTPCapture(track, bitrateKbps, codec, func(port int) *exec.Cmd {
 			cmd := exec.Command("wf-recorder", wfRecorderArgsWith(settings, codec, port)...)
 			cmd.Env = env
 			return cmd
@@ -722,19 +782,19 @@ func startWaylandCapture(track *webrtc.TrackLocalStaticRTP, settings webRTCSetti
 	}
 	// KMS reads the compositor's scanout, so it also covers GNOME/KDE where
 	// wf-recorder (wlroots) is unavailable. Agent service runs as root.
-	return startRTPCapture(track, func(port int) *exec.Cmd {
+	return startRTPCapture(track, bitrateKbps, codec, func(port int) *exec.Cmd {
 		vf := "hwdownload,format=bgr0"
 		if settings.Scale < 100 {
 			vf += "," + scaleFilter(settings.Scale)
 		}
 		args := []string{"-loglevel", "error", "-f", "kmsgrab", "-device", "/dev/dri/card0", "-framerate", strconv.Itoa(settings.FPS), "-i", "-", "-vf", vf, "-an"}
 		args = append(args, encoderArgsWith(settings, codec)...)
-		args = append(args, "-f", "rtp", fmt.Sprintf("rtp://127.0.0.1:%d", port))
+		args = append(args, "-pkt_size", "1200", "-f", "rtp", fmt.Sprintf("rtp://127.0.0.1:%d", port))
 		return exec.Command("ffmpeg", args...)
 	}, notify)
 }
 
-func startRTPCapture(track *webrtc.TrackLocalStaticRTP, command func(int) *exec.Cmd, notify func(string)) (*captureProcess, error) {
+func startRTPCapture(track *webrtc.TrackLocalStaticRTP, bitrateKbps int, codec string, command func(int) *exec.Cmd, notify func(string)) (*captureProcess, error) {
 	port := freeUDPPort()
 	if port == 0 {
 		return nil, fmt.Errorf("no UDP port available")
@@ -742,6 +802,17 @@ func startRTPCapture(track *webrtc.TrackLocalStaticRTP, command func(int) *exec.
 	conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
 	if err != nil {
 		return nil, err
+	}
+	// SO_RCVBUFFORCE (33) prevents local UDP drops during keyframe bursts; non-root falls back to SetReadBuffer.
+	// SetReadBuffer must not run after FORCE: SO_RCVBUF resets the size to net.core.rmem_max.
+	forceBuffer := false
+	if raw, err := conn.SyscallConn(); err == nil {
+		_ = raw.Control(func(fd uintptr) {
+			forceBuffer = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, 33, 16<<20) == nil
+		})
+	}
+	if !forceBuffer {
+		_ = conn.SetReadBuffer(4 << 20)
 	}
 	cmd := command(port)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -751,7 +822,7 @@ func startRTPCapture(track *webrtc.TrackLocalStaticRTP, command func(int) *exec.
 		_ = conn.Close()
 		return nil, err
 	}
-	go readRTP(conn, track)
+	go readRTP(conn, track, bitrateKbps, codec)
 	process := &captureProcess{Cmd: cmd, conn: conn, notify: notify}
 	go func() {
 		err := cmd.Wait()
@@ -826,19 +897,99 @@ func webRTCQuality(level int, codec string) (bitrateKbps, crf int) {
 	}
 }
 
-func readRTP(conn *net.UDPConn, track *webrtc.TrackLocalStaticRTP) {
+const maxRTPPayload = 1188
+
+func readRTP(conn *net.UDPConn, track *webrtc.TrackLocalStaticRTP, bitrateKbps int, codec string) {
 	defer conn.Close()
 	buffer := make([]byte, 64<<10)
+	// Pace encoder bursts so keyframes do not overflow WiFi/NAT buffers.
+	var next time.Time
+	bytesPerSecond := int64(bitrateKbps) * 125
+	var seq uint16
+	var haveSeq bool
 	for {
 		n, _, err := conn.ReadFromUDP(buffer)
 		if err != nil {
 			return
 		}
 		var packet rtp.Packet
-		if err := packet.Unmarshal(buffer[:n]); err == nil {
-			_ = track.WriteRTP(&packet)
+		if err := packet.Unmarshal(buffer[:n]); err != nil {
+			continue
+		}
+		if !haveSeq {
+			seq = packet.SequenceNumber
+			haveSeq = true
+		}
+		payloads := h264FragmentPayloads(codec, packet.Payload, maxRTPPayload)
+		for i, payload := range payloads {
+			out := packet
+			out.Payload = payload
+			out.SequenceNumber = seq
+			seq++
+			if i < len(payloads)-1 {
+				out.Marker = false
+			}
+			now := time.Now()
+			if bytesPerSecond > 0 {
+				if next.IsZero() || now.Sub(next) > 500*time.Millisecond {
+					next = now
+				}
+				if wait := time.Until(next); wait > 0 {
+					time.Sleep(wait)
+				}
+				next = next.Add(time.Duration(12+len(payload)) * time.Second / time.Duration(bytesPerSecond))
+			}
+			_ = track.WriteRTP(&out)
 		}
 	}
+}
+
+func h264FragmentPayloads(codec string, payload []byte, maxPayload int) [][]byte {
+	if codec != "h264" || len(payload) <= maxPayload || len(payload) < 2 {
+		return [][]byte{payload}
+	}
+	n := payload[0] & 0x1f
+	var indicator, header byte
+	var data []byte
+	switch n {
+	case 28:
+		indicator = payload[0]&0xe0 | 28
+		header = payload[1] & 0x3f
+		data = payload[2:]
+	case 1, 5:
+		indicator = payload[0]&0xe0 | 28
+		header = payload[0] & 0x1f
+		if payload[0]&0x80 != 0 {
+			header |= 0x20
+		}
+		data = payload[1:]
+	default:
+		return [][]byte{payload}
+	}
+	if len(data) == 0 {
+		return [][]byte{payload}
+	}
+	chunk := maxPayload - 2
+	out := make([][]byte, 0, (len(data)+chunk-1)/chunk)
+	for start := 0; start < len(data); start += chunk {
+		end := start + chunk
+		if end > len(data) {
+			end = len(data)
+		}
+		fh := header
+		if start == 0 && payload[1]&0x80 != 0 || n != 28 && start == 0 {
+			fh |= 0x80
+		}
+		if end == len(data) && (payload[1]&0x40 != 0 || n != 28) {
+			fh |= 0x40
+		}
+		part := make([]byte, 2+end-start)
+		part[0] = indicator
+		part[1] = fh
+		copy(part[2:], data[start:end])
+		out = append(out, part)
+	}
+	return out
 }
 
 func freeUDPPort() int {
