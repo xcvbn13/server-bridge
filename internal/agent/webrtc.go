@@ -49,6 +49,7 @@ type webRTCSettings struct {
 }
 
 const defaultWebRTCFPS = 60
+const maxWaylandFPS = 30
 
 func defaultWebRTCSettings() webRTCSettings {
 	return webRTCSettings{Quality: 9, FPS: defaultWebRTCFPS, Scale: 100}
@@ -79,14 +80,11 @@ func normalizeWebRTCSettings(s webRTCSettings) webRTCSettings {
 // rtpContinuity keeps sequence numbers and timestamps monotonic across capture
 // restarts, since each encoder process starts its own RTP timelines.
 type rtpContinuity struct {
-	mu       sync.Mutex
-	seq      uint16
-	haveSeq  bool
-	lastTS   uint32
-	haveTS   bool
-	epoch    time.Time
-	wallTS   uint32
-	haveWall bool
+	mu      sync.Mutex
+	seq     uint16
+	haveSeq bool
+	lastTS  uint32
+	haveTS  bool
 }
 
 type captureController struct {
@@ -761,6 +759,15 @@ func wfRecorderArgsMode(settings webRTCSettings, codec string, port int, damageO
 	if !damageOnly {
 		args = append(args, "-D")
 	}
+	// Without an fps filter, wf-recorder on Pi Wayland intermittently emits
+	// frames with black/corrupted regions. The software encoder also cannot
+	// sustain 60fps at 1080p; fps=60 queues frames and adds ~1s latency, so cap
+	// the Wayland capture filter at 30fps to keep it real-time and clean.
+	fps := settings.FPS
+	if fps > maxWaylandFPS {
+		fps = maxWaylandFPS
+	}
+	args = append(args, "-F", "fps="+strconv.Itoa(fps))
 	switch codec {
 	case "vp8":
 		args = append(args, "-c", "libvpx",
@@ -801,7 +808,7 @@ func startX11Capture(track *webrtc.TrackLocalStaticRTP, settings webRTCSettings,
 	}
 	env := x11Env(display, auth)
 	size := x11Size(env)
-	return startRTPCapture(track, codec, settings.FPS, state, false, onFirstFrame, func(port int) *exec.Cmd {
+	return startRTPCapture(track, codec, settings.FPS, state, onFirstFrame, func(port int) *exec.Cmd {
 		args := []string{"-loglevel", "error", "-f", "x11grab"}
 		if size != "" {
 			args = append(args, "-video_size", size)
@@ -821,7 +828,7 @@ func startX11Capture(track *webrtc.TrackLocalStaticRTP, settings webRTCSettings,
 func startWaylandCapture(track *webrtc.TrackLocalStaticRTP, settings webRTCSettings, codec string, state *rtpContinuity, damageOnly bool, onFirstFrame func(), notify func(string)) (*captureProcess, error) {
 	env := discoverWaylandEnv()
 	if _, err := exec.LookPath("wf-recorder"); err == nil && env != nil {
-		return startRTPCapture(track, codec, settings.FPS, state, true, onFirstFrame, func(port int) *exec.Cmd {
+		return startRTPCapture(track, codec, settings.FPS, state, onFirstFrame, func(port int) *exec.Cmd {
 			cmd := exec.Command("wf-recorder", wfRecorderArgsMode(settings, codec, port, damageOnly)...)
 			cmd.Env = env
 			return cmd
@@ -832,7 +839,7 @@ func startWaylandCapture(track *webrtc.TrackLocalStaticRTP, settings webRTCSetti
 	}
 	// KMS reads the compositor's scanout, so it also covers GNOME/KDE where
 	// wf-recorder (wlroots) is unavailable. Agent service runs as root.
-	return startRTPCapture(track, codec, settings.FPS, state, false, onFirstFrame, func(port int) *exec.Cmd {
+	return startRTPCapture(track, codec, settings.FPS, state, onFirstFrame, func(port int) *exec.Cmd {
 		vf := "hwdownload,format=bgr0"
 		if settings.Scale < 100 {
 			vf += "," + scaleFilter(settings.Scale)
@@ -844,7 +851,7 @@ func startWaylandCapture(track *webrtc.TrackLocalStaticRTP, settings webRTCSetti
 	}, notify)
 }
 
-func startRTPCapture(track *webrtc.TrackLocalStaticRTP, codec string, fps int, state *rtpContinuity, normalizeTiming bool, onFirstFrame func(), command func(int) *exec.Cmd, notify func(string)) (*captureProcess, error) {
+func startRTPCapture(track *webrtc.TrackLocalStaticRTP, codec string, fps int, state *rtpContinuity, onFirstFrame func(), command func(int) *exec.Cmd, notify func(string)) (*captureProcess, error) {
 	port := freeUDPPort()
 	if port == 0 {
 		return nil, fmt.Errorf("no UDP port available")
@@ -872,7 +879,7 @@ func startRTPCapture(track *webrtc.TrackLocalStaticRTP, codec string, fps int, s
 		_ = conn.Close()
 		return nil, err
 	}
-	go readRTP(conn, track, codec, fps, state, normalizeTiming, onFirstFrame)
+	go readRTP(conn, track, codec, fps, state, onFirstFrame)
 	process := &captureProcess{Cmd: cmd, conn: conn, notify: notify, done: make(chan struct{})}
 	go func() {
 		err := cmd.Wait()
@@ -978,16 +985,13 @@ func (c *rtpContinuity) streamOffset(inSeq uint16, inTS uint32, fps int) uint32 
 }
 
 func (c *rtpContinuity) write(track *webrtc.TrackLocalStaticRTP, packet *rtp.Packet, payloads [][]byte, offset uint32) {
-	c.writeAt(track, packet, payloads, packet.Timestamp+offset)
-}
-
-func (c *rtpContinuity) writeAt(track *webrtc.TrackLocalStaticRTP, packet *rtp.Packet, payloads [][]byte, ts uint32) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.haveSeq {
 		c.seq = packet.SequenceNumber
 		c.haveSeq = true
 	}
+	ts := packet.Timestamp + offset
 	for i, payload := range payloads {
 		out := *packet
 		out.Payload = payload
@@ -1003,82 +1007,12 @@ func (c *rtpContinuity) writeAt(track *webrtc.TrackLocalStaticRTP, packet *rtp.P
 	c.haveTS = true
 }
 
-func (c *rtpContinuity) wallTimestamp(now time.Time) uint32 {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.epoch.IsZero() {
-		c.epoch = now
-	}
-	elapsed := now.Sub(c.epoch)
-	ts := uint32((elapsed/time.Second)*90000 + (elapsed%time.Second)*90000/time.Second)
-	if c.haveWall && int32(ts-c.wallTS) <= 0 {
-		ts = c.wallTS + 1
-	}
-	c.wallTS = ts
-	c.haveWall = true
-	return ts
-}
-
-type framePacer struct {
-	interval time.Duration
-	next     time.Time
-}
-
-func newFramePacer(fps int) framePacer {
-	if fps <= 0 {
-		return framePacer{}
-	}
-	return framePacer{interval: time.Second / time.Duration(fps)}
-}
-
-func (p *framePacer) keep(now time.Time) bool {
-	if p.interval <= 0 {
-		return true
-	}
-	if p.next.IsZero() {
-		p.next = now.Add(p.interval)
-		return true
-	}
-	if now.Before(p.next.Add(-p.interval / 10)) {
-		return false
-	}
-	p.next = p.next.Add(p.interval)
-	if p.next.Before(now) {
-		p.next = now.Add(p.interval)
-	}
-	return true
-}
-
-func readRTP(conn *net.UDPConn, track *webrtc.TrackLocalStaticRTP, codec string, fps int, state *rtpContinuity, normalizeTiming bool, onFirstFrame func()) {
+func readRTP(conn *net.UDPConn, track *webrtc.TrackLocalStaticRTP, codec string, fps int, state *rtpContinuity, onFirstFrame func()) {
 	defer conn.Close()
 	buffer := make([]byte, 64<<10)
-	pacer := newFramePacer(fps)
 	var offset uint32
 	var haveTS bool
-	var frame [][]byte
 	notified := false
-	writeFrame := func(packets [][]byte, wallTS uint32) {
-		for _, raw := range packets {
-			var packet rtp.Packet
-			if err := packet.Unmarshal(raw); err != nil {
-				continue
-			}
-			payloads := h264FragmentPayloads(codec, packet.Payload, maxRTPPayload)
-			if normalizeTiming {
-				state.writeAt(track, &packet, payloads, wallTS)
-			} else {
-				if !haveTS {
-					offset = state.streamOffset(packet.SequenceNumber, packet.Timestamp, fps)
-					haveTS = true
-				}
-				state.write(track, &packet, payloads, offset)
-			}
-			if packet.Marker && !notified && onFirstFrame != nil {
-				notified = true
-				go onFirstFrame()
-			}
-		}
-	}
 	for {
 		n, _, err := conn.ReadFromUDP(buffer)
 		if err != nil {
@@ -1088,16 +1022,16 @@ func readRTP(conn *net.UDPConn, track *webrtc.TrackLocalStaticRTP, codec string,
 		if err := packet.Unmarshal(buffer[:n]); err != nil {
 			continue
 		}
-		frame = append(frame, append([]byte(nil), buffer[:n]...))
-		if !packet.Marker {
-			continue
+		if !haveTS {
+			offset = state.streamOffset(packet.SequenceNumber, packet.Timestamp, fps)
+			haveTS = true
 		}
-		if !normalizeTiming {
-			writeFrame(frame, 0)
-		} else if now := time.Now(); pacer.keep(now) {
-			writeFrame(frame, state.wallTimestamp(now))
+		payloads := h264FragmentPayloads(codec, packet.Payload, maxRTPPayload)
+		state.write(track, &packet, payloads, offset)
+		if !notified && packet.Marker && onFirstFrame != nil {
+			notified = true
+			go onFirstFrame()
 		}
-		frame = frame[:0]
 	}
 }
 

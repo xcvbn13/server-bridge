@@ -3,7 +3,6 @@ package agent
 import (
 	"bytes"
 	"testing"
-	"time"
 
 	"github.com/pion/rtp"
 	webrtcv4 "github.com/pion/webrtc/v4"
@@ -73,12 +72,12 @@ func TestWebRTCQuality(t *testing.T) {
 	for _, arg := range wf {
 		joined += arg + " "
 	}
-	for _, want := range []string{"-t -D ", "-c libx264 ", "-p crf=16 ", "-p b=14500k ", "-p maxrate=14500k ", "-p x264-params=repeat-headers=1 ", "-f rtp://127.0.0.1:5004 "} {
+	for _, want := range []string{"-t -D -F fps=30 ", "-c libx264 ", "-p crf=16 ", "-p b=14500k ", "-p maxrate=14500k ", "-p x264-params=repeat-headers=1 ", "-f rtp://127.0.0.1:5004 "} {
 		if !contains(joined, want) {
 			t.Fatalf("wf-recorder args %q missing %q", joined, want)
 		}
 	}
-	for _, bad := range []string{" -y ", " -r ", " -F "} {
+	for _, bad := range []string{" -y ", " -r "} {
 		if contains(joined, bad) {
 			t.Fatalf("wf-recorder args %q use unsupported flag %q", joined, bad)
 		}
@@ -175,57 +174,6 @@ func TestH264FragmentPayloads(t *testing.T) {
 	}
 	if got := h264FragmentPayloads("vp8", fu[:20], maxRTPPayload); len(got) != 1 || !bytes.Equal(got[0], fu[:20]) {
 		t.Fatal("non-H264 payload was modified")
-	}
-}
-
-func TestFramePacer(t *testing.T) {
-	base := time.Unix(100, 0)
-	p30 := newFramePacer(30)
-	kept := 0
-	for i := 0; i < 60; i++ {
-		if p30.keep(base.Add(time.Duration(i) * time.Second / 60)) {
-			kept++
-		}
-	}
-	if kept != 30 {
-		t.Fatalf("60Hz into 30fps kept %d, want 30", kept)
-	}
-	p24 := newFramePacer(24)
-	kept = 0
-	for i := 0; i < 60; i++ {
-		if p24.keep(base.Add(time.Duration(i) * time.Second / 60)) {
-			kept++
-		}
-	}
-	if kept != 24 {
-		t.Fatalf("60Hz into 24fps kept %d, want 24", kept)
-	}
-	p60 := newFramePacer(60)
-	kept = 0
-	for i := 0; i < 60; i++ {
-		if p60.keep(base.Add(time.Duration(i) * time.Second / 60)) {
-			kept++
-		}
-	}
-	if kept != 60 {
-		t.Fatalf("60Hz into 60fps kept %d, want 60", kept)
-	}
-}
-
-func TestRTPWallTimestamp(t *testing.T) {
-	state := &rtpContinuity{}
-	base := time.Unix(100, 0)
-	if got := state.wallTimestamp(base); got != 0 {
-		t.Fatalf("first wall ts = %d, want 0", got)
-	}
-	if got := state.wallTimestamp(base.Add(20 * time.Millisecond)); got != 1800 {
-		t.Fatalf("20ms wall ts = %d, want 1800", got)
-	}
-	if got := state.wallTimestamp(base.Add(10 * time.Millisecond)); got != 1801 {
-		t.Fatalf("backward wall ts = %d, want 1801", got)
-	}
-	if got := state.wallTimestamp(base.Add(50 * time.Millisecond)); got != 4500 {
-		t.Fatalf("50ms wall ts = %d, want 4500", got)
 	}
 }
 
