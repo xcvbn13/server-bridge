@@ -13,7 +13,7 @@ func TestNormalizeWebRTCSettings(t *testing.T) {
 	if got != (webRTCSettings{Quality: 1, FPS: proto.MaxWebRTCFPS, Scale: 100}) {
 		t.Fatalf("normalized = %+v", got)
 	}
-	if got := normalizeWebRTCSettings(webRTCSettings{Quality: 99, FPS: 0, Scale: 200}); got != (webRTCSettings{Quality: 10, FPS: 30, Scale: 100}) {
+	if got := normalizeWebRTCSettings(webRTCSettings{Quality: 99, FPS: 0, Scale: 200}); got != (webRTCSettings{Quality: 10, FPS: 60, Scale: 100}) {
 		t.Fatalf("normalized high = %+v", got)
 	}
 	if got := normalizeWebRTCSettings(webRTCSettings{Quality: 5, FPS: 24, Scale: 50}); got != (webRTCSettings{Quality: 5, FPS: 24, Scale: 50}) {
@@ -30,7 +30,7 @@ func TestEncoderArgsSettings(t *testing.T) {
 		}
 	}
 	wf := strings.Join(wfRecorderArgsWith(settings, "vp9", 5004), " ")
-	for _, want := range []string{"-t -D -F fps=15", "-c libvpx-vp9", "-p g=30", "-f rtp://127.0.0.1:5004"} {
+	for _, want := range []string{"-t -D ", "-c libvpx-vp9", "-p g=30", "-f rtp://127.0.0.1:5004"} {
 		if !strings.Contains(wf, want) {
 			t.Errorf("vp9 wf-recorder args %q missing %q", wf, want)
 		}

@@ -48,8 +48,10 @@ type webRTCSettings struct {
 	Scale   int
 }
 
+const defaultWebRTCFPS = 60
+
 func defaultWebRTCSettings() webRTCSettings {
-	return webRTCSettings{Quality: 9, FPS: 30, Scale: 100}
+	return webRTCSettings{Quality: 9, FPS: defaultWebRTCFPS, Scale: 100}
 }
 
 func normalizeWebRTCSettings(s webRTCSettings) webRTCSettings {
@@ -60,7 +62,7 @@ func normalizeWebRTCSettings(s webRTCSettings) webRTCSettings {
 		s.Quality = 10
 	}
 	if s.FPS < proto.MinWebRTCFPS {
-		s.FPS = 30
+		s.FPS = defaultWebRTCFPS
 	}
 	if s.FPS > proto.MaxWebRTCFPS {
 		s.FPS = proto.MaxWebRTCFPS
@@ -692,7 +694,9 @@ func scaleFilter(scale int) string {
 }
 
 func encoderArgs(quality int, codec string) []string {
-	return encoderArgsWith(webRTCSettings{Quality: quality, FPS: 30, Scale: 100}, codec)
+	settings := defaultWebRTCSettings()
+	settings.Quality = quality
+	return encoderArgsWith(settings, codec)
 }
 
 func encoderArgsWith(settings webRTCSettings, codec string) []string {
@@ -736,7 +740,9 @@ func encoderArgsWith(settings webRTCSettings, codec string) []string {
 }
 
 func wfRecorderArgs(quality int, codec string, port int) []string {
-	return wfRecorderArgsWith(webRTCSettings{Quality: quality, FPS: 30, Scale: 100}, codec, port)
+	settings := defaultWebRTCSettings()
+	settings.Quality = quality
+	return wfRecorderArgsWith(settings, codec, port)
 }
 
 func wfRecorderArgsWith(settings webRTCSettings, codec string, port int) []string {
@@ -752,7 +758,6 @@ func wfRecorderArgsMode(settings webRTCSettings, codec string, port int, damageO
 	if !damageOnly {
 		args = append(args, "-D")
 	}
-	args = append(args, "-F", "fps="+strconv.Itoa(settings.FPS))
 	switch codec {
 	case "vp8":
 		args = append(args, "-c", "libvpx",
@@ -964,7 +969,7 @@ func (c *rtpContinuity) streamOffset(inSeq uint16, inTS uint32, fps int) uint32 
 		return 0
 	}
 	if fps <= 0 {
-		fps = 30
+		fps = defaultWebRTCFPS
 	}
 	return c.lastTS + uint32(90000/fps) - inTS
 }
@@ -988,12 +993,62 @@ func (c *rtpContinuity) write(track *webrtc.TrackLocalStaticRTP, packet *rtp.Pac
 	c.haveTS = true
 }
 
+type framePacer struct {
+	interval time.Duration
+	next     time.Time
+}
+
+func newFramePacer(fps int) framePacer {
+	if fps <= 0 {
+		return framePacer{}
+	}
+	return framePacer{interval: time.Second / time.Duration(fps)}
+}
+
+func (p *framePacer) keep(now time.Time) bool {
+	if p.interval <= 0 {
+		return true
+	}
+	if p.next.IsZero() {
+		p.next = now.Add(p.interval)
+		return true
+	}
+	if now.Before(p.next.Add(-p.interval / 10)) {
+		return false
+	}
+	p.next = p.next.Add(p.interval)
+	if p.next.Before(now) {
+		p.next = now.Add(p.interval)
+	}
+	return true
+}
+
 func readRTP(conn *net.UDPConn, track *webrtc.TrackLocalStaticRTP, codec string, fps int, state *rtpContinuity, onFirstFrame func()) {
 	defer conn.Close()
 	buffer := make([]byte, 64<<10)
+	pacer := newFramePacer(fps)
 	var offset uint32
 	var haveTS bool
+	var frame [][]byte
 	notified := false
+	writeFrame := func(packets [][]byte) {
+		for _, raw := range packets {
+			var packet rtp.Packet
+			if err := packet.Unmarshal(raw); err != nil {
+				continue
+			}
+			if !haveTS {
+				offset = state.streamOffset(packet.SequenceNumber, packet.Timestamp, fps)
+				haveTS = true
+			}
+			payloads := h264FragmentPayloads(codec, packet.Payload, maxRTPPayload)
+			state.write(track, &packet, payloads, offset)
+			if packet.Marker && !notified && onFirstFrame != nil {
+				notified = true
+				go onFirstFrame()
+			}
+		}
+	}
 	for {
 		n, _, err := conn.ReadFromUDP(buffer)
 		if err != nil {
@@ -1003,16 +1058,14 @@ func readRTP(conn *net.UDPConn, track *webrtc.TrackLocalStaticRTP, codec string,
 		if err := packet.Unmarshal(buffer[:n]); err != nil {
 			continue
 		}
-		if !haveTS {
-			offset = state.streamOffset(packet.SequenceNumber, packet.Timestamp, fps)
-			haveTS = true
+		frame = append(frame, append([]byte(nil), buffer[:n]...))
+		if !packet.Marker {
+			continue
 		}
-		payloads := h264FragmentPayloads(codec, packet.Payload, maxRTPPayload)
-		state.write(track, &packet, payloads, offset)
-		if !notified && packet.Marker && onFirstFrame != nil {
-			notified = true
-			go onFirstFrame()
+		if now := time.Now(); pacer.keep(now) {
+			writeFrame(frame)
 		}
+		frame = frame[:0]
 	}
 }
 

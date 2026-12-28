@@ -96,7 +96,7 @@ export default function DeviceView() {
   const [clipboard, setClipboard] = useState('')
   const [note, setNote] = useState('')
   const [quality, setQuality] = useState(9)
-  const [fps, setFps] = useState(30)
+  const [fps, setFps] = useState(60)
   const [captureScale, setCaptureScale] = useState(100)
   const [rtcStats, setRtcStats] = useState<WebRTCStats | null>(null)
   const [scaled, setScaled] = useState(true)
