@@ -212,6 +212,23 @@ func TestFramePacer(t *testing.T) {
 	}
 }
 
+func TestRTPWallTimestamp(t *testing.T) {
+	state := &rtpContinuity{}
+	base := time.Unix(100, 0)
+	if got := state.wallTimestamp(base); got != 0 {
+		t.Fatalf("first wall ts = %d, want 0", got)
+	}
+	if got := state.wallTimestamp(base.Add(20 * time.Millisecond)); got != 1800 {
+		t.Fatalf("20ms wall ts = %d, want 1800", got)
+	}
+	if got := state.wallTimestamp(base.Add(10 * time.Millisecond)); got != 1801 {
+		t.Fatalf("backward wall ts = %d, want 1801", got)
+	}
+	if got := state.wallTimestamp(base.Add(50 * time.Millisecond)); got != 4500 {
+		t.Fatalf("50ms wall ts = %d, want 4500", got)
+	}
+}
+
 func TestRTPContinuity(t *testing.T) {
 	state := &rtpContinuity{}
 	track := &webrtcv4.TrackLocalStaticRTP{}

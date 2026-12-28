@@ -79,11 +79,14 @@ func normalizeWebRTCSettings(s webRTCSettings) webRTCSettings {
 // rtpContinuity keeps sequence numbers and timestamps monotonic across capture
 // restarts, since each encoder process starts its own RTP timelines.
 type rtpContinuity struct {
-	mu      sync.Mutex
-	seq     uint16
-	haveSeq bool
-	lastTS  uint32
-	haveTS  bool
+	mu       sync.Mutex
+	seq      uint16
+	haveSeq  bool
+	lastTS   uint32
+	haveTS   bool
+	epoch    time.Time
+	wallTS   uint32
+	haveWall bool
 }
 
 type captureController struct {
@@ -798,7 +801,7 @@ func startX11Capture(track *webrtc.TrackLocalStaticRTP, settings webRTCSettings,
 	}
 	env := x11Env(display, auth)
 	size := x11Size(env)
-	return startRTPCapture(track, codec, settings.FPS, state, onFirstFrame, func(port int) *exec.Cmd {
+	return startRTPCapture(track, codec, settings.FPS, state, false, onFirstFrame, func(port int) *exec.Cmd {
 		args := []string{"-loglevel", "error", "-f", "x11grab"}
 		if size != "" {
 			args = append(args, "-video_size", size)
@@ -818,7 +821,7 @@ func startX11Capture(track *webrtc.TrackLocalStaticRTP, settings webRTCSettings,
 func startWaylandCapture(track *webrtc.TrackLocalStaticRTP, settings webRTCSettings, codec string, state *rtpContinuity, damageOnly bool, onFirstFrame func(), notify func(string)) (*captureProcess, error) {
 	env := discoverWaylandEnv()
 	if _, err := exec.LookPath("wf-recorder"); err == nil && env != nil {
-		return startRTPCapture(track, codec, settings.FPS, state, onFirstFrame, func(port int) *exec.Cmd {
+		return startRTPCapture(track, codec, settings.FPS, state, true, onFirstFrame, func(port int) *exec.Cmd {
 			cmd := exec.Command("wf-recorder", wfRecorderArgsMode(settings, codec, port, damageOnly)...)
 			cmd.Env = env
 			return cmd
@@ -829,7 +832,7 @@ func startWaylandCapture(track *webrtc.TrackLocalStaticRTP, settings webRTCSetti
 	}
 	// KMS reads the compositor's scanout, so it also covers GNOME/KDE where
 	// wf-recorder (wlroots) is unavailable. Agent service runs as root.
-	return startRTPCapture(track, codec, settings.FPS, state, onFirstFrame, func(port int) *exec.Cmd {
+	return startRTPCapture(track, codec, settings.FPS, state, false, onFirstFrame, func(port int) *exec.Cmd {
 		vf := "hwdownload,format=bgr0"
 		if settings.Scale < 100 {
 			vf += "," + scaleFilter(settings.Scale)
@@ -841,7 +844,7 @@ func startWaylandCapture(track *webrtc.TrackLocalStaticRTP, settings webRTCSetti
 	}, notify)
 }
 
-func startRTPCapture(track *webrtc.TrackLocalStaticRTP, codec string, fps int, state *rtpContinuity, onFirstFrame func(), command func(int) *exec.Cmd, notify func(string)) (*captureProcess, error) {
+func startRTPCapture(track *webrtc.TrackLocalStaticRTP, codec string, fps int, state *rtpContinuity, normalizeTiming bool, onFirstFrame func(), command func(int) *exec.Cmd, notify func(string)) (*captureProcess, error) {
 	port := freeUDPPort()
 	if port == 0 {
 		return nil, fmt.Errorf("no UDP port available")
@@ -869,7 +872,7 @@ func startRTPCapture(track *webrtc.TrackLocalStaticRTP, codec string, fps int, s
 		_ = conn.Close()
 		return nil, err
 	}
-	go readRTP(conn, track, codec, fps, state, onFirstFrame)
+	go readRTP(conn, track, codec, fps, state, normalizeTiming, onFirstFrame)
 	process := &captureProcess{Cmd: cmd, conn: conn, notify: notify, done: make(chan struct{})}
 	go func() {
 		err := cmd.Wait()
@@ -975,9 +978,16 @@ func (c *rtpContinuity) streamOffset(inSeq uint16, inTS uint32, fps int) uint32 
 }
 
 func (c *rtpContinuity) write(track *webrtc.TrackLocalStaticRTP, packet *rtp.Packet, payloads [][]byte, offset uint32) {
+	c.writeAt(track, packet, payloads, packet.Timestamp+offset)
+}
+
+func (c *rtpContinuity) writeAt(track *webrtc.TrackLocalStaticRTP, packet *rtp.Packet, payloads [][]byte, ts uint32) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	ts := packet.Timestamp + offset
+	if !c.haveSeq {
+		c.seq = packet.SequenceNumber
+		c.haveSeq = true
+	}
 	for i, payload := range payloads {
 		out := *packet
 		out.Payload = payload
@@ -991,6 +1001,22 @@ func (c *rtpContinuity) write(track *webrtc.TrackLocalStaticRTP, packet *rtp.Pac
 	}
 	c.lastTS = ts
 	c.haveTS = true
+}
+
+func (c *rtpContinuity) wallTimestamp(now time.Time) uint32 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.epoch.IsZero() {
+		c.epoch = now
+	}
+	elapsed := now.Sub(c.epoch)
+	ts := uint32((elapsed/time.Second)*90000 + (elapsed%time.Second)*90000/time.Second)
+	if c.haveWall && int32(ts-c.wallTS) <= 0 {
+		ts = c.wallTS + 1
+	}
+	c.wallTS = ts
+	c.haveWall = true
+	return ts
 }
 
 type framePacer struct {
@@ -1023,7 +1049,7 @@ func (p *framePacer) keep(now time.Time) bool {
 	return true
 }
 
-func readRTP(conn *net.UDPConn, track *webrtc.TrackLocalStaticRTP, codec string, fps int, state *rtpContinuity, onFirstFrame func()) {
+func readRTP(conn *net.UDPConn, track *webrtc.TrackLocalStaticRTP, codec string, fps int, state *rtpContinuity, normalizeTiming bool, onFirstFrame func()) {
 	defer conn.Close()
 	buffer := make([]byte, 64<<10)
 	pacer := newFramePacer(fps)
@@ -1031,18 +1057,22 @@ func readRTP(conn *net.UDPConn, track *webrtc.TrackLocalStaticRTP, codec string,
 	var haveTS bool
 	var frame [][]byte
 	notified := false
-	writeFrame := func(packets [][]byte) {
+	writeFrame := func(packets [][]byte, wallTS uint32) {
 		for _, raw := range packets {
 			var packet rtp.Packet
 			if err := packet.Unmarshal(raw); err != nil {
 				continue
 			}
-			if !haveTS {
-				offset = state.streamOffset(packet.SequenceNumber, packet.Timestamp, fps)
-				haveTS = true
-			}
 			payloads := h264FragmentPayloads(codec, packet.Payload, maxRTPPayload)
-			state.write(track, &packet, payloads, offset)
+			if normalizeTiming {
+				state.writeAt(track, &packet, payloads, wallTS)
+			} else {
+				if !haveTS {
+					offset = state.streamOffset(packet.SequenceNumber, packet.Timestamp, fps)
+					haveTS = true
+				}
+				state.write(track, &packet, payloads, offset)
+			}
 			if packet.Marker && !notified && onFirstFrame != nil {
 				notified = true
 				go onFirstFrame()
@@ -1062,8 +1092,10 @@ func readRTP(conn *net.UDPConn, track *webrtc.TrackLocalStaticRTP, codec string,
 		if !packet.Marker {
 			continue
 		}
-		if now := time.Now(); pacer.keep(now) {
-			writeFrame(frame)
+		if !normalizeTiming {
+			writeFrame(frame, 0)
+		} else if now := time.Now(); pacer.keep(now) {
+			writeFrame(frame, state.wallTimestamp(now))
 		}
 		frame = frame[:0]
 	}
