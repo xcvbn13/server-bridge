@@ -49,7 +49,8 @@ type webRTCSettings struct {
 }
 
 const defaultWebRTCFPS = 60
-const maxWaylandFPS = 30
+const waylandLowLatencyFPS = 30
+const waylandLowLatencyWidth = 1280
 
 func defaultWebRTCSettings() webRTCSettings {
 	return webRTCSettings{Quality: 9, FPS: defaultWebRTCFPS, Scale: 100}
@@ -694,6 +695,21 @@ func scaleFilter(scale int) string {
 	return fmt.Sprintf("scale=trunc(iw*%d/100/2)*2:-2", scale)
 }
 
+func waylandFilter(settings webRTCSettings) string {
+	width := fmt.Sprintf("iw*%d/100", settings.Scale)
+	if settings.Scale == 100 {
+		width = "iw"
+	}
+	if settings.FPS > waylandLowLatencyFPS {
+		width = fmt.Sprintf("min(%s\\,%d)", width, waylandLowLatencyWidth)
+	}
+	filters := make([]string, 0, 2)
+	if settings.FPS > waylandLowLatencyFPS || settings.Scale < 100 {
+		filters = append(filters, fmt.Sprintf("scale=trunc(%s/2)*2:-2:flags=fast_bilinear", width))
+	}
+	return strings.Join(append(filters, "fps="+strconv.Itoa(settings.FPS)), ",")
+}
+
 func encoderArgs(quality int, codec string) []string {
 	settings := defaultWebRTCSettings()
 	settings.Quality = quality
@@ -760,14 +776,10 @@ func wfRecorderArgsMode(settings webRTCSettings, codec string, port int, damageO
 		args = append(args, "-D")
 	}
 	// Without an fps filter, wf-recorder on Pi Wayland intermittently emits
-	// frames with black/corrupted regions. The software encoder also cannot
-	// sustain 60fps at 1080p; fps=60 queues frames and adds ~1s latency, so cap
-	// the Wayland capture filter at 30fps to keep it real-time and clean.
-	fps := settings.FPS
-	if fps > maxWaylandFPS {
-		fps = maxWaylandFPS
-	}
-	args = append(args, "-F", "fps="+strconv.Itoa(fps))
+	// frames with black/corrupted regions. Above 30fps, cap capture at 720p so
+	// the software encoder stays real-time; 1080p60 queues frames and adds
+	// ~1s latency, while 720p60 stays at ~0.07s local lag.
+	args = append(args, "-F", waylandFilter(settings))
 	switch codec {
 	case "vp8":
 		args = append(args, "-c", "libvpx",

@@ -30,19 +30,16 @@ func TestEncoderArgsSettings(t *testing.T) {
 		}
 	}
 	wf := strings.Join(wfRecorderArgsWith(settings, "vp9", 5004), " ")
-	for _, want := range []string{"-t -D -F fps=15", "-c libvpx-vp9", "-p g=30", "-f rtp://127.0.0.1:5004"} {
+	for _, want := range []string{"-t -D -F scale=trunc(iw*50/100/2)*2:-2:flags=fast_bilinear,fps=15 ", "-c libvpx-vp9", "-p g=30", "-f rtp://127.0.0.1:5004"} {
 		if !strings.Contains(wf, want) {
 			t.Errorf("vp9 wf-recorder args %q missing %q", wf, want)
 		}
 	}
 	wf60 := strings.Join(wfRecorderArgsWith(webRTCSettings{Quality: 9, FPS: 60, Scale: 100}, "h264", 5004), " ")
-	for _, want := range []string{"-t -D -F fps=30 ", "-c libx264", "-p preset=superfast"} {
+	for _, want := range []string{"-t -D -F scale=trunc(min(iw\\,1280)/2)*2:-2:flags=fast_bilinear,fps=60 ", "-c libx264", "-p preset=superfast"} {
 		if !strings.Contains(wf60, want) {
 			t.Errorf("h264 60fps wf-recorder args %q missing %q", wf60, want)
 		}
-	}
-	if strings.Contains(wf60, "fps=60") {
-		t.Errorf("h264 60fps wf-recorder args %q should cap wayland fps at 30", wf60)
 	}
 	if got := scaleFilter(50); !strings.Contains(got, "scale=trunc(iw*50/100/2)*2:-2") {
 		t.Errorf("scale filter = %q", got)
