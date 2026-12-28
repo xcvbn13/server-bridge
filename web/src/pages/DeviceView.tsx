@@ -958,6 +958,9 @@ export default function DeviceView() {
       video.addEventListener('resize', markConnected)
       pc.ontrack = (event) => {
         if (peerRef.current !== pc) return
+        const receiver = event.receiver as RTCRtpReceiver & { playoutDelayHint?: number; jitterBufferTarget?: number }
+        if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = 0
+        if ('playoutDelayHint' in receiver) receiver.playoutDelayHint = 0
         video.srcObject = event.streams[0]
         video.play().catch(() => {})
         clearTimer()

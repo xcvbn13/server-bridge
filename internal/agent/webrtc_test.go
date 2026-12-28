@@ -3,6 +3,9 @@ package agent
 import (
 	"bytes"
 	"testing"
+
+	"github.com/pion/rtp"
+	webrtcv4 "github.com/pion/webrtc/v4"
 )
 
 func TestParseXorgArgs(t *testing.T) {
@@ -171,5 +174,31 @@ func TestH264FragmentPayloads(t *testing.T) {
 	}
 	if got := h264FragmentPayloads("vp8", fu[:20], maxRTPPayload); len(got) != 1 || !bytes.Equal(got[0], fu[:20]) {
 		t.Fatal("non-H264 payload was modified")
+	}
+}
+
+func TestRTPContinuity(t *testing.T) {
+	state := &rtpContinuity{}
+	track := &webrtcv4.TrackLocalStaticRTP{}
+	off := state.streamOffset(100, 5000, 30)
+	if off != 0 {
+		t.Fatalf("first stream offset = %d, want 0", off)
+	}
+	pkt := &rtp.Packet{Header: rtp.Header{Timestamp: 5000, Marker: true}, Payload: []byte{1}}
+	state.write(track, pkt, [][]byte{{1}}, off)
+	if state.seq != 101 || state.lastTS != 5000 {
+		t.Fatalf("state after first = seq %d ts %d", state.seq, state.lastTS)
+	}
+	// New encoder process restarts at an unrelated sequence/timestamp.
+	off = state.streamOffset(1, 900000, 15)
+	var restartTS uint32 = 900000
+	want := uint32(5000+90000/15) - restartTS
+	if off != want {
+		t.Fatalf("restart offset = %d, want %d", off, want)
+	}
+	pkt2 := &rtp.Packet{Header: rtp.Header{Timestamp: restartTS, Marker: true}, Payload: []byte{1}}
+	state.write(track, pkt2, [][]byte{{1}, {2}}, off)
+	if state.seq != 103 || state.lastTS != 11000 {
+		t.Fatalf("state after restart = seq %d ts %d", state.seq, state.lastTS)
 	}
 }
