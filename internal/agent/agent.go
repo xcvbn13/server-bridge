@@ -247,6 +247,9 @@ func runOnce(ctx context.Context, cfg config, s settings) error {
 	}
 	defer sess.Close()
 	log.Printf("connected to %s as %s", cfg.Server, cfg.Name)
+	if err := selfUpdate(cfg.Server); err != nil {
+		log.Printf("agent update: %v", err)
+	}
 
 	for {
 		stream, err := sess.Accept()

@@ -32,7 +32,7 @@ type Config struct {
 	WebRTCForceVNC    bool
 }
 
-const defaultVersion = "v0.4.1"
+const defaultVersion = "v0.5.0"
 
 func loadConfig() Config {
 	turnTTL := envInt("TURN_TTL", 600)

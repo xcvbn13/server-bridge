@@ -1,7 +1,7 @@
 # Roadmap
 
 Decisions are locked here so implementation never needs to stop and ask.
-Status: **v0.4 WebRTC transport complete** — WebRTC primary with VNC fallback and TURN relay.
+Status: **v0.5 Agent auto-update complete** — WebRTC primary with VNC fallback, TURN relay, and hash-verified agent self-update.
 
 ## Done
 
@@ -23,6 +23,10 @@ Status: **v0.4 WebRTC transport complete** — WebRTC primary with VNC fallback 
   controls, adaptive bitrate, reconnect/ICE restart, and live stats; reliable
   input and unordered pointer DataChannels; clipboard over the DataChannel with
   HTTP fallback and explicit Copy-only device-to-host sync.
+- **P8 Agent auto-update** — agents compare their running binary hash against
+  the server's embedded `SHA256SUMS` after connecting, download the matching
+  architecture binary, verify it, atomically replace `/usr/local/bin/server-bridge`,
+  and exec the new binary without touching enrollment config.
 
 ## Network optimization
 

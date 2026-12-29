@@ -22,6 +22,7 @@ outbound WebSocket connection to the Server Bridge server.
 - Light and dark themes.
 - Fullscreen keyboard capture for remote desktop sessions where the browser supports Keyboard Lock.
 - Self-hosted installer and prebuilt Linux endpoint binaries.
+- Automatic agent update from the server's published binary checksum; enrollment config stays intact.
 
 ## Architecture
 
@@ -156,7 +157,7 @@ ADMIN_USERNAME=admin
 ADMIN_PASSWORD=use-a-long-admin-password
 ALLOW_REGISTRATION=false
 MAX_UPLOAD_MB=75
-APP_VERSION=v0.4.1
+APP_VERSION=v0.5.0
 # ICE/TURN values from the WebRTC and TURN section below.
 STUN_URL=stun:bridge.example.com:3478
 TURN_URL=turn:bridge.example.com:3478?transport=udp,turn:bridge.example.com:3478?transport=tcp,turns:bridge.example.com:443?transport=tcp
@@ -260,7 +261,7 @@ The agent stores its enrollment configuration at:
 /etc/server-bridge/agent.json
 ```
 
-The file is created with mode `0600`. The agent can also be run manually:
+The file is created with mode `0600`. On connect the agent compares its binary hash with the server's `/download/SHA256SUMS` and atomically replaces itself when a newer build is published, then execs the new binary. Enrollment config is never modified. The agent can also be run manually:
 
 ```bash
 server-bridge agent \
@@ -319,7 +320,7 @@ Server environment variables:
 | `ADMIN_USERNAME` | empty | Initial administrator username. Used only when no users exist. |
 | `ADMIN_PASSWORD` | empty | Initial administrator password; minimum 8 characters. |
 | `MAX_UPLOAD_MB` | `75` | Maximum size of one file upload. Set to `0` to disable the application limit. |
-| `APP_VERSION` | `v0.4.1` | Version text shown in the web UI. Change `APP_VERSION` in `deploy/.env`, then run `docker compose up -d` to apply without rebuilding. |
+| `APP_VERSION` | `v0.5.0` | Version text shown in the web UI. Change `APP_VERSION` in `deploy/.env`, then run `docker compose up -d` to apply without rebuilding. |
 | `STUN_URL` | empty | Comma-separated STUN/STUNS URLs supplied to WebRTC peers. |
 | `TURN_URL` | empty | Comma-separated TURN/TURNS URLs supplied to WebRTC peers. |
 | `TURN_SHARED_SECRET` | empty | coturn `static-auth-secret`; used to mint short-lived per-session TURN credentials. Never sent to browsers. |
