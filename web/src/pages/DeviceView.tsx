@@ -487,8 +487,30 @@ export default function DeviceView() {
     api<Latency>(`/api/devices/${id}/latency`).then(setLatency).catch(() => setLatency(null))
   }, [device?.online, id])
 
-  // Device-to-host clipboard is fetched only on explicit Copy/Ctrl+C. Periodic
-  // polling is gone so mere selection never touches the host clipboard.
+  // Track the device clipboard so it is ready when the user explicitly copies
+  // (Ctrl/Cmd+C or Copy remote). Selection alone never writes the host clipboard.
+  useEffect(() => {
+    if (!device?.online || !id) return
+    let stopped = false
+    let busy = false
+    const poll = async () => {
+      if (busy || document.visibilityState === 'hidden') return
+      busy = true
+      try {
+        const text = await getRemoteClipboard()
+        if (stopped || !text || text === lastRemoteClipboard.current) return
+        noteRemoteClipboard(text)
+      } finally {
+        busy = false
+      }
+    }
+    void poll()
+    const timer = window.setInterval(poll, 700)
+    return () => {
+      stopped = true
+      window.clearInterval(timer)
+    }
+  }, [device?.online, id])
 
   useEffect(() => {
     if (!device?.online || !screen.current || !id || !clientConfigReady) return
