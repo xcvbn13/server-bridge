@@ -525,6 +525,8 @@ button.copy { white-space: nowrap; align-self: stretch; }
 .resource-create label { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 11px; color: var(--muted); }
 .resource-create input { min-width: 0; }
 .resource-create button { min-height: 36px; }
+.compose-services { display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow: auto; }
+.compose-image { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--muted); }
 .docker-overview {
   display: flex;
   align-items: center;
@@ -639,6 +641,7 @@ button.copy { white-space: nowrap; align-self: stretch; }
 .log-level.error { color: var(--bad); }
 .log-message { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
 .pill.bad { color: var(--bad); border-color: var(--bad-border); background: var(--bad-bg); }
+.pill.warn { color: var(--warn); border-color: var(--warn-border, var(--line)); background: var(--warn-bg, var(--panel2)); }
 
 .pill {
   display: inline-flex;

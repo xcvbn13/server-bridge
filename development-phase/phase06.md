@@ -1,6 +1,6 @@
 # Phase 06 — Docker Compose Management
 
-**Status:** Planned
+**Status:** Implemented
 **Dependency:** phase04, phase05
 **Tujuan:** mengelola project Docker Compose dari browser.
 

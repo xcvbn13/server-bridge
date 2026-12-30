@@ -371,3 +371,28 @@ type DockerCreateResult struct {
 	ID      string `json:"id,omitempty"`
 	Warning string `json:"warning,omitempty"`
 }
+
+type DockerComposeContainer struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Image  string `json:"image,omitempty"`
+	State  string `json:"state,omitempty"`
+	Status string `json:"status,omitempty"`
+}
+
+type DockerComposeService struct {
+	Name       string                   `json:"name"`
+	State      string                   `json:"state,omitempty"`
+	Containers []DockerComposeContainer `json:"containers"`
+}
+
+type DockerComposeProject struct {
+	Name        string                 `json:"name"`
+	WorkingDir  string                 `json:"working_dir,omitempty"`
+	ConfigFiles []string               `json:"config_files,omitempty"`
+	Services    []DockerComposeService `json:"services"`
+}
+
+type DockerComposeList struct {
+	Projects []DockerComposeProject `json:"projects"`
+}

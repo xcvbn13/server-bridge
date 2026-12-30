@@ -3,6 +3,7 @@ import { api } from '../api'
 import { bytes } from '../deviceFormat'
 import Icon from './Icons'
 import DockerResources from './DockerResources'
+import DockerCompose from './DockerCompose'
 
 type DockerOverview = {
   available: boolean
@@ -123,7 +124,7 @@ export default function DockerManager({ deviceId, online, canManage }: { deviceI
   const [refreshKey, setRefreshKey] = useState(0)
   const [pendingAction, setPendingAction] = useState('')
   const [actionMsg, setActionMsg] = useState('')
-  const [subTab, setSubTab] = useState<'containers' | 'images' | 'volumes' | 'networks'>('containers')
+  const [subTab, setSubTab] = useState<'containers' | 'images' | 'volumes' | 'networks' | 'compose'>('containers')
 
   const loadContainers = useCallback(async () => {
     if (!online) return
@@ -270,6 +271,7 @@ export default function DockerManager({ deviceId, online, canManage }: { deviceI
           ['images', 'Images'],
           ['volumes', 'Volumes'],
           ['networks', 'Networks'],
+          ['compose', 'Compose'],
         ] as const).map(([key, label]) => (
           <button
             key={key}
@@ -284,7 +286,9 @@ export default function DockerManager({ deviceId, online, canManage }: { deviceI
         ))}
       </div>
 
-      {subTab !== 'containers' ? (
+      {subTab === 'compose' ? (
+        <DockerCompose deviceId={deviceId} online={online} canManage={canManage} />
+      ) : subTab !== 'containers' ? (
         <DockerResources kind={subTab} deviceId={deviceId} online={online} canManage={canManage} />
       ) : (
       <div className="service-layout">

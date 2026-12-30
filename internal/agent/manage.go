@@ -213,7 +213,14 @@ func decodeManageArgs(raw json.RawMessage, dst any) error {
 }
 
 func runCmd(ctx context.Context, name string, args ...string) (string, string, error) {
+	return runCmdDir(ctx, "", name, args...)
+}
+
+func runCmdDir(ctx context.Context, dir, name string, args ...string) (string, string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
+	if dir != "" {
+		cmd.Dir = dir
+	}
 	cmd.Env = append(cmd.Environ(), "LC_ALL=C")
 	var stdout, stderr strings.Builder
 	cmd.Stdout = &stdout

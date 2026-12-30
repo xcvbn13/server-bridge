@@ -18,7 +18,7 @@ const plannedModules = [
   },
   {
     icon: 'box',
-    phase: 'Phase 04',
+    phase: 'Phase 04–06',
     status: 'Available',
     title: 'Docker Management',
     description: 'Kelola container, image, volume, network, dan Compose dari browser.',
