@@ -13,8 +13,8 @@ import (
 
 func TestCaptureHelperEnabled(t *testing.T) {
 	t.Setenv("WEBRTC_CAPTURE_HELPER", "")
-	if captureHelperEnabled() {
-		t.Fatal("helper must be opt-in")
+	if !captureHelperEnabled() {
+		t.Fatal("helper must be enabled by default")
 	}
 	for _, value := range []string{"1", "true", "native", "ON"} {
 		t.Setenv("WEBRTC_CAPTURE_HELPER", value)
@@ -22,9 +22,11 @@ func TestCaptureHelperEnabled(t *testing.T) {
 			t.Fatalf("helper should be enabled for %q", value)
 		}
 	}
-	t.Setenv("WEBRTC_CAPTURE_HELPER", "0")
-	if captureHelperEnabled() {
-		t.Fatal("helper should be disabled for 0")
+	for _, value := range []string{"0", "false", "OFF", "no", "legacy"} {
+		t.Setenv("WEBRTC_CAPTURE_HELPER", value)
+		if captureHelperEnabled() {
+			t.Fatalf("helper should be disabled for %q", value)
+		}
 	}
 }
 

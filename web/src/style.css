@@ -501,7 +501,22 @@ button.copy { white-space: nowrap; align-self: stretch; }
 .bar-link { display: inline-flex; align-items: center; gap: 5px; min-height: 36px; color: var(--muted); }
 .bar-link:hover { color: var(--text); }
 .bar .github { margin: 0 2px; }
-.bar-status { font-size: 13px; color: var(--muted); }
+.bar-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  cursor: default;
+}
+.status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dot-off); }
+.bar-status.tone-ok .status-dot { background: var(--ok); }
+.bar-status.tone-warn .status-dot { background: var(--warn); }
+.bar-status.tone-bad .status-dot { background: var(--bad); }
 .pagebody.narrow { max-width: 1040px; }
 
 .screen { flex: 1; background: #000; min-height: 0; overflow: auto; }
@@ -525,31 +540,6 @@ button.copy { white-space: nowrap; align-self: stretch; }
 .device-page .screen:fullscreen { margin: 0; border: 0; border-radius: 0; width: 100vw; height: 100vh; }
 .screen canvas { display: block; margin: 0 auto; }
 .screen:fullscreen { width: 100vw; height: 100vh; }
-.desk-overlay {
-  position: fixed;
-  top: 10px;
-  right: 10px;
-  z-index: 20;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  max-width: calc(100vw - 20px);
-  gap: 6px;
-}
-.desk-btn {
-  min-height: 32px;
-  padding: 6px 10px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 8px;
-  background: rgba(12, 15, 20, 0.8);
-  color: #d4d9e0;
-  font: 500 12px/1.2 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  cursor: pointer;
-  backdrop-filter: blur(8px);
-}
-.desk-btn:hover:not(:disabled) { border-color: rgba(0, 215, 135, 0.55); }
-.desk-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-.desk-btn:focus-visible { outline: 2px solid #00d787; outline-offset: 2px; }
 .desk-toast {
   position: fixed;
   left: 50%;

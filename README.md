@@ -288,7 +288,7 @@ Available agent flags:
 The installer remembers the user who ran it through `SUDO_USER`, so terminal
 sessions normally run as that user instead of root.
 
-### Native capture helper (opt-in)
+### Native capture helper
 
 For H.264 sessions on `amd64` and `arm64`, the agent embeds a Rust helper that
 captures Wayland via `zwlr_screencopy_manager_v1` or X11 via MIT-SHM, encodes
@@ -297,16 +297,15 @@ removes the `wf-recorder`/`ffmpeg` process, pipe, and UDP relay from the normal
 path. Identical frames are skipped and a keyframe is forced at least once per
 second.
 
-The helper is off by default. Enable it only on devices being tested:
+The helper is on by default. Set `WEBRTC_CAPTURE_HELPER=0` (or `false`, `off`,
+`no`, `legacy`) and restart the agent to use the legacy path as a kill switch:
 
 ```bash
 sudo systemctl edit server-bridge-agent.service
 # Add under [Service]:
-# Environment=WEBRTC_CAPTURE_HELPER=1
+# Environment=WEBRTC_CAPTURE_HELPER=0
 sudo systemctl restart server-bridge-agent
-```
-
-Set `WEBRTC_CAPTURE_HELPER=0` (or remove the override) as a kill switch. The
+``` The
 agent logs why it fell back and uses the legacy `wf-recorder`/`ffmpeg` path when
 the helper is missing, cannot load `libx264`, lacks the compositor protocol or
 X11 SHM, or exits before its first frame. VP8/VP9 and `armv7` always use the

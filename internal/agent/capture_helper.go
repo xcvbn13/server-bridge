@@ -39,10 +39,10 @@ const (
 
 func captureHelperEnabled() bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("WEBRTC_CAPTURE_HELPER"))) {
-	case "1", "true", "on", "yes", "native":
-		return true
-	default:
+	case "0", "false", "off", "no", "disabled", "legacy":
 		return false
+	default:
+		return true
 	}
 }
 
