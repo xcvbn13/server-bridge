@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { api } from '../api'
 import { bytes } from '../deviceFormat'
 import Icon from './Icons'
@@ -151,7 +151,7 @@ export default function DockerResources({ kind, deviceId, online, canManage }: {
     }
   }
 
-  async function create(e: React.FormEvent) {
+  async function create(e: FormEvent) {
     e.preventDefault()
     if (!name.trim() || pending || kind === 'images') return
     setPending(true)
