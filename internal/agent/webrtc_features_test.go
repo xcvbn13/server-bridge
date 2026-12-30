@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	webrtcv4 "github.com/pion/webrtc/v4"
 	"github.com/xcvbn13/server-bridge/internal/proto"
 )
 
@@ -37,7 +38,7 @@ func TestEncoderArgsSettings(t *testing.T) {
 		}
 	}
 	wf60 := strings.Join(wfRecorderArgsWith(webRTCSettings{Quality: 9, FPS: 60, Scale: 100}, "h264", 5004), " ")
-	for _, want := range []string{"-t -D -F fps=60 ", "-c libx264", "-p preset=ultrafast", "-p threads=2", "-p profile=baseline", "-p pix_fmt=yuv420p"} {
+	for _, want := range []string{"-t -D -F fps=60 ", "-c libx264", "-p preset=ultrafast", "-p threads=4", "-p profile=baseline", "-p pix_fmt=yuv420p"} {
 		if !strings.Contains(wf60, want) {
 			t.Errorf("h264 60fps wf-recorder args %q missing %q", wf60, want)
 		}
@@ -57,6 +58,13 @@ func TestWebRTCCapabilities(t *testing.T) {
 	caps := webRTCCapabilities()
 	if caps.Protocol != proto.WebRTCProtocolVersion || !caps.DataChannels || !caps.Clipboard || !caps.ClipboardGet || !caps.IceRestart || !caps.FPS || !caps.Scale {
 		t.Fatalf("capabilities = %+v", caps)
+	}
+}
+
+func TestWebRTCInterceptors(t *testing.T) {
+	registry, err := newWebRTCInterceptors(&webrtcv4.MediaEngine{})
+	if err != nil || registry == nil {
+		t.Fatalf("interceptors = %v, %v", registry, err)
 	}
 }
 

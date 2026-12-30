@@ -157,7 +157,7 @@ ADMIN_USERNAME=admin
 ADMIN_PASSWORD=use-a-long-admin-password
 ALLOW_REGISTRATION=false
 MAX_UPLOAD_MB=75
-APP_VERSION=v0.5.2
+APP_VERSION=v0.5.3
 # ICE/TURN values from the WebRTC and TURN section below.
 STUN_URL=stun:bridge.example.com:3478
 TURN_URL=turn:bridge.example.com:3478?transport=udp,turn:bridge.example.com:3478?transport=tcp,turns:bridge.example.com:443?transport=tcp

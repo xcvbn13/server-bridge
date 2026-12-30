@@ -73,7 +73,7 @@ func TestWebRTCQuality(t *testing.T) {
 	for _, arg := range wf {
 		joined += arg + " "
 	}
-	for _, want := range []string{"-t -D -F fps=60 ", "-c libx264 ", "-p preset=ultrafast ", "-p threads=2 ", "-p profile=baseline ", "-p pix_fmt=yuv420p ", "-p crf=16 ", "-p b=14500k ", "-p maxrate=14500k ", "-p x264-params=repeat-headers=1 ", "-f rtp://127.0.0.1:5004 "} {
+	for _, want := range []string{"-t -D -F fps=60 ", "-c libx264 ", "-p preset=ultrafast ", "-p threads=4 ", "-p profile=baseline ", "-p pix_fmt=yuv420p ", "-p crf=16 ", "-p b=14500k ", "-p maxrate=14500k ", "-p x264-params=repeat-headers=1 ", "-f rtp://127.0.0.1:5004 "} {
 		if !contains(joined, want) {
 			t.Fatalf("wf-recorder args %q missing %q", joined, want)
 		}
@@ -186,34 +186,6 @@ func TestH264FragmentPayloads(t *testing.T) {
 	}
 }
 
-func TestRTPBacklogMonitor(t *testing.T) {
-	var m rtpBacklogMonitor
-	start := time.Unix(1000, 0)
-	if m.observe(0, start, true) {
-		t.Fatal("first frame triggered backlog")
-	}
-	// Real-time media (30 fps) stays clean.
-	for i := 1; i <= 30; i++ {
-		if m.observe(uint32(i*3000), start.Add(time.Duration(i)*time.Second/30), true) {
-			t.Fatalf("clean frame %d triggered backlog", i)
-		}
-	}
-	// Media advances at 30 fps while arrival advances at 15 fps: lag grows.
-	ts := uint32(30 * 3000)
-	base := start.Add(time.Second)
-	var triggered bool
-	for i := 1; i <= 100; i++ {
-		ts += 3000
-		if m.observe(ts, base.Add(time.Duration(i)*time.Second/15), true) {
-			triggered = true
-			break
-		}
-	}
-	if !triggered {
-		t.Fatal("growing lag did not trigger backlog")
-	}
-}
-
 func TestActiveCaptureClaim(t *testing.T) {
 	a := &captureController{}
 	b := &captureController{}
@@ -237,25 +209,34 @@ func TestActiveCaptureClaim(t *testing.T) {
 func TestRTPContinuity(t *testing.T) {
 	state := &rtpContinuity{}
 	track := &webrtcv4.TrackLocalStaticRTP{}
-	off := state.streamOffset(100, 5000, 30)
-	if off != 0 {
-		t.Fatalf("first stream offset = %d, want 0", off)
+	start := time.Unix(1000, 0)
+	ts := state.timestamp(5000, start)
+	if ts != 5000 {
+		t.Fatalf("first timestamp = %d, want 5000", ts)
 	}
-	pkt := &rtp.Packet{Header: rtp.Header{Timestamp: 5000, Marker: true}, Payload: []byte{1}}
-	state.write(track, pkt, [][]byte{{1}}, off)
+	pkt := &rtp.Packet{Header: rtp.Header{SequenceNumber: 100, Timestamp: 5000, Marker: true}, Payload: []byte{1}}
+	state.write(track, pkt, [][]byte{{1}}, ts)
 	if state.seq != 101 || state.lastTS != 5000 {
 		t.Fatalf("state after first = seq %d ts %d", state.seq, state.lastTS)
 	}
-	// New encoder process restarts at an unrelated sequence/timestamp.
-	off = state.streamOffset(1, 900000, 15)
-	var restartTS uint32 = 900000
-	want := uint32(5000+90000/15) - restartTS
-	if off != want {
-		t.Fatalf("restart offset = %d, want %d", off, want)
+	// New encoder process restarts with unrelated timestamp; output follows wall clock.
+	ts = state.timestamp(900000, start.Add(time.Second))
+	if ts != 95000 {
+		t.Fatalf("restart timestamp = %d, want 95000", ts)
 	}
-	pkt2 := &rtp.Packet{Header: rtp.Header{Timestamp: restartTS, Marker: true}, Payload: []byte{1}}
-	state.write(track, pkt2, [][]byte{{1}, {2}}, off)
-	if state.seq != 103 || state.lastTS != 11000 {
+	pkt2 := &rtp.Packet{Header: rtp.Header{SequenceNumber: 1, Timestamp: 900000, Marker: true}, Payload: []byte{1}}
+	state.write(track, pkt2, [][]byte{{1}, {2}}, ts)
+	if state.seq != 103 || state.lastTS != 95000 {
 		t.Fatalf("state after restart = seq %d ts %d", state.seq, state.lastTS)
+	}
+	if ts = state.timestamp(123, start.Add(time.Second)); ts != 95001 {
+		t.Fatalf("non-advancing wall timestamp = %d, want 95001", ts)
+	}
+	begin := time.Now()
+	for i := 0; i < rtpPaceBurst+1; i++ {
+		state.write(track, pkt, [][]byte{{1}}, ts)
+	}
+	if elapsed := time.Since(begin); elapsed < rtpPaceInterval {
+		t.Fatalf("keyframe burst not paced: %v", elapsed)
 	}
 }
