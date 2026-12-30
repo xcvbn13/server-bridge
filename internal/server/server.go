@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -23,11 +24,21 @@ type Config struct {
 	AdminUsername     string
 	AdminPassword     string
 	MaxUploadMB       int64
+	STUNURLs          []string
+	TURNURLs          []string
+	TURNSharedSecret  string
+	TURNCredentialTTL time.Duration
+	WebRTCForceTurn   bool
+	WebRTCForceVNC    bool
 }
 
-const defaultVersion = "v0.3.6"
+const defaultVersion = "v0.6.0"
 
 func loadConfig() Config {
+	turnTTL := envInt("TURN_TTL", 600)
+	if turnTTL < 60 {
+		turnTTL = 60
+	}
 	return Config{
 		Addr:              env("ADDR", ":8080"),
 		DatabaseURL:       env("DATABASE_URL", "postgres://server-bridge:server-bridge@localhost:5432/server-bridge?sslmode=disable"),
@@ -38,19 +49,31 @@ func loadConfig() Config {
 		AdminUsername:     env("ADMIN_USERNAME", ""),
 		AdminPassword:     env("ADMIN_PASSWORD", ""),
 		MaxUploadMB:       envInt("MAX_UPLOAD_MB", 75),
+		STUNURLs:          envList("STUN_URL"),
+		TURNURLs:          envList("TURN_URL"),
+		TURNSharedSecret:  env("TURN_SHARED_SECRET", ""),
+		TURNCredentialTTL: time.Duration(turnTTL) * time.Second,
+		WebRTCForceTurn:   envBool("WEBRTC_FORCE_TURN", false),
+		WebRTCForceVNC:    envBool("WEBRTC_FORCE_VNC", false),
 	}
 }
 
 type Server struct {
-	store  *Store
-	hub    *Hub
-	cfg    Config
-	webRTC *webRTCHub
+	store      *Store
+	hub        *Hub
+	cfg        Config
+	webRTC     *webRTCHub
+	webrtcRate *rateLimiter
+	clipRate   *rateLimiter
+	limitOnce  sync.Once
 }
 
 // Run starts the HTTP server. Blocking.
 func Run() {
 	cfg := loadConfig()
+	if cfg.WebRTCForceTurn && (len(cfg.TURNURLs) == 0 || cfg.TURNSharedSecret == "") {
+		log.Fatal("WEBRTC_FORCE_TURN requires TURN_URL and TURN_SHARED_SECRET")
+	}
 	ctx := context.Background()
 	store, err := NewStore(ctx, cfg.DatabaseURL)
 	if err != nil {
@@ -58,7 +81,14 @@ func Run() {
 	}
 	defer store.Close()
 
-	s := &Server{store: store, hub: NewHub(), cfg: cfg, webRTC: newWebRTCHub()}
+	s := &Server{
+		store:      store,
+		hub:        NewHub(),
+		cfg:        cfg,
+		webRTC:     newWebRTCHub(),
+		webrtcRate: newRateLimiter(webrtcTicketRate, webrtcTicketBurst),
+		clipRate:   newRateLimiter(10, 20),
+	}
 	if err := s.seedAdmin(ctx); err != nil {
 		log.Fatalf("seed admin: %v", err)
 	}
@@ -73,6 +103,7 @@ func Run() {
 
 func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/version", s.handleVersion)
+	mux.HandleFunc("GET /api/client-config", s.handleClientConfig)
 	mux.HandleFunc("POST /api/auth/register", s.handleRegister)
 	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
@@ -110,6 +141,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/devices/{id}/clipboard", s.requireUser(s.handleClipboardGet))
 	mux.HandleFunc("POST /api/devices/{id}/clipboard", s.requireUser(s.handleClipboardSet))
 	mux.HandleFunc("GET /api/devices/{id}/latency", s.requireUser(s.handleLatency))
+	mux.HandleFunc("POST /api/devices/{id}/webrtc/session", s.requireUser(s.handleWebRTCSession))
 	mux.HandleFunc("GET /api/devices/{id}/webrtc", s.requireUser(s.handleWebRTC))
 	mux.HandleFunc("GET /api/devices/{id}/{kind}", s.requireUser(s.handleStream))
 
@@ -119,6 +151,14 @@ func (s *Server) routes(mux *http.ServeMux) {
 
 func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"version": s.cfg.Version})
+}
+
+func (s *Server) handleClientConfig(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"webrtc_primary": !s.cfg.WebRTCForceVNC,
+		"force_vnc":      s.cfg.WebRTCForceVNC,
+		"force_turn":     s.cfg.WebRTCForceTurn,
+	})
 }
 
 func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
@@ -378,6 +418,16 @@ func env(k, def string) string {
 		return v
 	}
 	return def
+}
+
+func envList(k string) []string {
+	var out []string
+	for _, item := range strings.FieldsFunc(os.Getenv(k), func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '\t' }) {
+		if item = strings.TrimSpace(item); item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 func envBool(k string, def bool) bool {

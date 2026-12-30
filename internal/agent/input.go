@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"time"
 	"unsafe"
+
+	"github.com/xcvbn13/server-bridge/internal/proto"
 )
 
 // Input is injected through /dev/uinput so the same path works on X11 and
@@ -98,21 +100,39 @@ func parseInputEvent(data []byte) (inputEvent, error) {
 	}
 }
 
-const webrtcClipboardLimit = 128 << 10
+const webrtcClipboardLimit = proto.ClipboardLimit
 
 var (
 	desktopClipboardWriter = writeDesktopClipboard
 	desktopClipboardReader = readDesktopClipboard
 )
 
+func sendDataChannelJSON(channel webrtcDataChannel, payload map[string]any) {
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	_ = channel.SendText(string(data))
+}
+
+func clipboardFailure(channel webrtcDataChannel, id string, err error) {
+	sendDataChannelJSON(channel, map[string]any{
+		"type":  "clipboard-ack",
+		"id":    id,
+		"ok":    false,
+		"error": err.Error(),
+	})
+}
+
 // handleWebRTCInput keeps the original ping/pong control message and maps
 // browser mouse/keyboard/clipboard events onto the desktop.
 func handleWebRTCInput(channel webrtcDataChannel, data []byte) error {
-	if len(data) > webrtcClipboardLimit {
+	if len(data) > webrtcClipboardLimit+512 {
 		return fmt.Errorf("input message too large")
 	}
 	var head struct {
 		Type string  `json:"type"`
+		ID   string  `json:"id"`
 		Text *string `json:"text"`
 	}
 	if err := json.Unmarshal(data, &head); err != nil {
@@ -125,14 +145,51 @@ func handleWebRTCInput(channel webrtcDataChannel, data []byte) error {
 		if head.Text == nil {
 			return fmt.Errorf("clipboard needs text")
 		}
-		if len(*head.Text) > webrtcClipboardLimit-64 {
-			return fmt.Errorf("clipboard text too large")
+		if len(*head.Text) > webrtcClipboardLimit {
+			err := fmt.Errorf("clipboard text too large")
+			clipboardFailure(channel, head.ID, err)
+			return err
 		}
-		return desktopClipboardWriter(*head.Text)
+		if err := desktopClipboardWriter(*head.Text); err != nil {
+			clipboardFailure(channel, head.ID, err)
+			return err
+		}
+		sendDataChannelJSON(channel, map[string]any{"type": "clipboard-ack", "id": head.ID, "ok": true})
+		return nil
+	}
+	if head.Type == "clipboard-get" {
+		text, err := desktopClipboardReader()
+		if err != nil {
+			clipboardFailure(channel, head.ID, err)
+			// Polling requests expect an ack failure; avoid journal spam when
+			// the desktop has no clipboard tool installed.
+			return nil
+		}
+		if len(text) > webrtcClipboardLimit {
+			err := fmt.Errorf("clipboard text too large")
+			clipboardFailure(channel, head.ID, err)
+			return err
+		}
+		sendDataChannelJSON(channel, map[string]any{"type": "clipboard-text", "id": head.ID, "ok": true, "text": text})
+		return nil
 	}
 	event, err := parseInputEvent(data)
 	if err != nil {
 		return err
+	}
+	return desktopInput.apply(event)
+}
+
+// handleWebRTCPointer processes the unordered/unreliable pointer channel.
+// Only mouse movement belongs there; clicks and keys stay on the reliable
+// ordered input channel.
+func handleWebRTCPointer(_ webrtcDataChannel, data []byte) error {
+	event, err := parseInputEvent(data)
+	if err != nil {
+		return err
+	}
+	if event.kind != inputMove {
+		return fmt.Errorf("pointer channel only accepts move events")
 	}
 	return desktopInput.apply(event)
 }

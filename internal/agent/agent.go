@@ -247,6 +247,9 @@ func runOnce(ctx context.Context, cfg config, s settings) error {
 	}
 	defer sess.Close()
 	log.Printf("connected to %s as %s", cfg.Server, cfg.Name)
+	if err := selfUpdate(cfg.Server); err != nil {
+		log.Printf("agent update: %v", err)
+	}
 
 	for {
 		stream, err := sess.Accept()
@@ -283,7 +286,7 @@ func handleStream(stream net.Conn, s settings) {
 	case "metrics":
 		writeJSONLine(stream, collectMetrics())
 	case "webrtc":
-		runWebRTC(stream, br, s.Capture)
+		runWebRTC(stream, br, s.Capture, h.SessionID)
 	}
 }
 
@@ -400,7 +403,7 @@ func serveClipboard(stream net.Conn, br *bufio.Reader) {
 		}
 		writeJSONLine(stream, proto.ClipboardResult{Text: text})
 	case "set":
-		if len(req.Text) > 512<<10 {
+		if len(req.Text) > proto.ClipboardLimit {
 			writeJSONLine(stream, proto.ClipboardResult{Error: "clipboard text too large"})
 			return
 		}

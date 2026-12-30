@@ -427,7 +427,28 @@ func (s *Server) clipboardRequest(w http.ResponseWriter, r *http.Request, req pr
 	return res, true
 }
 
+func (s *Server) ensureLimiters() {
+	s.limitOnce.Do(func() {
+		if s.webrtcRate == nil {
+			s.webrtcRate = newRateLimiter(webrtcTicketRate, webrtcTicketBurst)
+		}
+		if s.clipRate == nil {
+			s.clipRate = newRateLimiter(10, 20)
+		}
+	})
+}
+
+func (s *Server) allowClipboard(r *http.Request, deviceID string) bool {
+	s.ensureLimiters()
+	u, _ := userFrom(r.Context())
+	return s.clipRate.allow("clip:" + u.ID + ":" + deviceID)
+}
+
 func (s *Server) handleClipboardGet(w http.ResponseWriter, r *http.Request) {
+	if !s.allowClipboard(r, r.PathValue("id")) {
+		writeError(w, http.StatusTooManyRequests, "clipboard rate limit exceeded")
+		return
+	}
 	res, ok := s.clipboardRequest(w, r, proto.ClipboardRequest{Op: "get"})
 	if !ok {
 		return
@@ -436,12 +457,16 @@ func (s *Server) handleClipboardGet(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleClipboardSet(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, (512<<10)+1))
+	if !s.allowClipboard(r, r.PathValue("id")) {
+		writeError(w, http.StatusTooManyRequests, "clipboard rate limit exceeded")
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, proto.ClipboardLimit+1))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid clipboard body")
 		return
 	}
-	if len(body) > 512<<10 {
+	if len(body) > proto.ClipboardLimit {
 		writeError(w, http.StatusRequestEntityTooLarge, "clipboard text too large")
 		return
 	}

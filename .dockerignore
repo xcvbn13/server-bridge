@@ -2,3 +2,6 @@ node_modules
 web/dist
 .git
 LICENSE
+capture-helper/target
+internal/agent/helper/server-bridge-capture-linux-*
+internal/server/downloads/server-bridge-linux-*
