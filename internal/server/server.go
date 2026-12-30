@@ -59,13 +59,14 @@ func loadConfig() Config {
 }
 
 type Server struct {
-	store      *Store
-	hub        *Hub
-	cfg        Config
-	webRTC     *webRTCHub
-	webrtcRate *rateLimiter
-	clipRate   *rateLimiter
-	limitOnce  sync.Once
+	store       *Store
+	hub         *Hub
+	cfg         Config
+	webRTC      *webRTCHub
+	webrtcRate  *rateLimiter
+	clipRate    *rateLimiter
+	serviceRate *rateLimiter
+	limitOnce   sync.Once
 }
 
 // Run starts the HTTP server. Blocking.
@@ -82,12 +83,13 @@ func Run() {
 	defer store.Close()
 
 	s := &Server{
-		store:      store,
-		hub:        NewHub(),
-		cfg:        cfg,
-		webRTC:     newWebRTCHub(),
-		webrtcRate: newRateLimiter(webrtcTicketRate, webrtcTicketBurst),
-		clipRate:   newRateLimiter(10, 20),
+		store:       store,
+		hub:         NewHub(),
+		cfg:         cfg,
+		webRTC:      newWebRTCHub(),
+		webrtcRate:  newRateLimiter(webrtcTicketRate, webrtcTicketBurst),
+		clipRate:    newRateLimiter(10, 20),
+		serviceRate: newRateLimiter(10.0/60.0, 10),
 	}
 	if err := s.seedAdmin(ctx); err != nil {
 		log.Fatalf("seed admin: %v", err)

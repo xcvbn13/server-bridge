@@ -18,3 +18,16 @@ func TestManageErrorStatus(t *testing.T) {
 		}
 	}
 }
+
+func TestServiceActionRateLimit(t *testing.T) {
+	s := &Server{}
+	s.ensureLimiters()
+	for i := 0; i < 10; i++ {
+		if !s.serviceRate.allow("service:u:d") {
+			t.Fatalf("call %d unexpectedly limited", i)
+		}
+	}
+	if s.serviceRate.allow("service:u:d") {
+		t.Fatal("11th call should be rate limited")
+	}
+}

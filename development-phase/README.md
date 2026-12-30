@@ -9,7 +9,7 @@ halaman detail perangkat.
 | --- | --- | --- |
 | [phase01](phase01.md) | Device Detail Foundation & Navigasi | Implemented |
 | [phase02](phase02.md) | Agent Management RPC & Service Manager Read | Implemented |
-| [phase03](phase03.md) | Service Manager Control & Policy | Planned |
+| [phase03](phase03.md) | Service Manager Control & Policy | Implemented |
 | [phase04](phase04.md) | Docker Management Core (Container) | Planned |
 | [phase05](phase05.md) | Docker Resources (Image, Volume, Network) | Planned |
 | [phase06](phase06.md) | Docker Compose Management | Planned |

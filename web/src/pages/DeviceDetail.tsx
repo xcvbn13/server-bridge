@@ -253,7 +253,7 @@ export default function DeviceDetail({ user, onLogout }: { user: User; onLogout:
             </>
           )}
 
-          {tab === 'services' && <ServiceManager deviceId={device.id} online={device.online} />}
+          {tab === 'services' && <ServiceManager deviceId={device.id} online={device.online} canManage={!!device.can_manage} />}
 
           {(tab === 'docker' || tab === 'logs') && (() => {
             const module = plannedModules.find((m) => (tab === 'docker' ? m.title === 'Docker Management' : m.title === 'Log Explorer'))!

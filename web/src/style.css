@@ -547,6 +547,9 @@ button.copy { white-space: nowrap; align-self: stretch; }
 .service-row-main strong { font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
 .service-row-main span { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .service-row-side { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; color: var(--muted); }
+.service-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.service-actions button { flex: 1 1 96px; }
+.service-action-msg { margin: 0; }
 .service-detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .service-detail-head .muted { margin: 4px 0 0; font-size: 13px; }
 .service-rows { gap: 9px; }

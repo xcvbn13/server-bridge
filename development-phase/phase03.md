@@ -1,6 +1,6 @@
 # Phase 03 — Service Manager Control & Policy
 
-**Status:** Planned
+**Status:** Implemented
 **Dependency:** phase02
 **Tujuan:** menambah kontrol lifecycle service, enable/disable, dan informasi
 policy/dependency dengan konfirmasi yang aman.

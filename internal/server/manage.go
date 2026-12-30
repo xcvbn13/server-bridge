@@ -145,7 +145,17 @@ func (s *Server) handleServiceLogs(w http.ResponseWriter, r *http.Request) {
 	writeManageData(w, data)
 }
 
+func (s *Server) allowServiceAction(r *http.Request, deviceID string) bool {
+	s.ensureLimiters()
+	u, _ := userFrom(r.Context())
+	return s.serviceRate.allow("service:" + u.ID + ":" + deviceID)
+}
+
 func (s *Server) handleServiceAction(w http.ResponseWriter, r *http.Request) {
+	if !s.allowServiceAction(r, r.PathValue("id")) {
+		writeError(w, http.StatusTooManyRequests, "service action rate limit exceeded")
+		return
+	}
 	var body proto.ServiceActionRequest
 	if !readJSON(w, r, &body) {
 		return

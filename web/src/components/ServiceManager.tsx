@@ -65,7 +65,7 @@ function formatBytes(n: number) {
   return `${v.toFixed(v < 10 && i > 0 ? 1 : 0)}${units[i]}`
 }
 
-export default function ServiceManager({ deviceId, online }: { deviceId: string; online: boolean }) {
+export default function ServiceManager({ deviceId, online, canManage }: { deviceId: string; online: boolean; canManage: boolean }) {
   const [units, setUnits] = useState<ServiceUnit[]>([])
   const [selected, setSelected] = useState('')
   const [detail, setDetail] = useState<ServiceDetail | null>(null)
@@ -76,6 +76,8 @@ export default function ServiceManager({ deviceId, online }: { deviceId: string;
   const [detailLoading, setDetailLoading] = useState(false)
   const [err, setErr] = useState('')
   const [refreshKey, setRefreshKey] = useState(0)
+  const [pendingAction, setPendingAction] = useState('')
+  const [actionMsg, setActionMsg] = useState('')
 
   const loadUnits = useCallback(async () => {
     if (!online) return
@@ -128,6 +130,27 @@ export default function ServiceManager({ deviceId, online }: { deviceId: string;
       })
     return () => { cancelled = true }
   }, [deviceId, selected, online, refreshKey])
+
+  async function runAction(action: string) {
+    if (!detail || pendingAction) return
+    const destructive = ['stop', 'restart', 'disable'].includes(action)
+    if (destructive && !confirm(`${action[0].toUpperCase() + action.slice(1)} service "${detail.name}"?`)) return
+    setPendingAction(action)
+    setActionMsg('')
+    setErr('')
+    try {
+      await api(`/api/devices/${deviceId}/services/${encodeURIComponent(detail.name)}/action`, {
+        method: 'POST',
+        body: JSON.stringify({ action }),
+      })
+      setActionMsg(`Service ${detail.name} berhasil di-${action}.`)
+      setRefreshKey((v) => v + 1)
+    } catch (e) {
+      setErr((e as Error).message)
+    } finally {
+      setPendingAction('')
+    }
+  }
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -218,6 +241,35 @@ export default function ServiceManager({ deviceId, online }: { deviceId: string;
               </div>
               <span className={pillClass(detail.active_state)}>{detail.active_state || 'unknown'}</span>
             </div>
+            {canManage && (
+            <div className="service-actions" aria-busy={pendingAction !== ''}>
+              {detail.active_state === 'active' ? (
+                <>
+                  <button type="button" className="ghost" disabled={!!pendingAction} onClick={() => runAction('restart')}>
+                    {pendingAction === 'restart' ? 'Restarting…' : 'Restart'}
+                  </button>
+                  <button type="button" className="ghost danger" disabled={!!pendingAction} onClick={() => runAction('stop')}>
+                    {pendingAction === 'stop' ? 'Stopping…' : 'Stop'}
+                  </button>
+                </>
+              ) : (
+                <button type="button" disabled={!!pendingAction} onClick={() => runAction('start')}>
+                  {pendingAction === 'start' ? 'Starting…' : 'Start'}
+                </button>
+              )}
+              {detail.unit_file_state !== 'enabled' && (
+                <button type="button" className="ghost" disabled={!!pendingAction} onClick={() => runAction('enable')}>
+                  {pendingAction === 'enable' ? 'Enabling…' : 'Enable'}
+                </button>
+              )}
+              {detail.unit_file_state === 'enabled' && (
+                <button type="button" className="ghost" disabled={!!pendingAction} onClick={() => runAction('disable')}>
+                  {pendingAction === 'disable' ? 'Disabling…' : 'Disable'}
+                </button>
+              )}
+            </div>
+            )}
+            {actionMsg && <p className="success service-action-msg" role="status">{actionMsg}</p>}
             {err && <div className="error">{err}</div>}
             <div className="detail-rows service-rows">
               <div className="detail-row"><span>State</span><strong>{detail.active_state || '—'} ({detail.sub_state || '—'})</strong></div>
