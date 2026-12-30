@@ -6,6 +6,7 @@ import Icon from '../components/Icons'
 import { ago, bytes, Stat, uptime, usage } from '../deviceFormat'
 import ServiceManager from '../components/ServiceManager'
 import DockerManager from '../components/DockerManager'
+import LogExplorer from '../components/LogExplorer'
 
 const plannedModules = [
   {
@@ -26,8 +27,8 @@ const plannedModules = [
   },
   {
     icon: 'logs',
-    phase: 'Phase 07–08',
-    status: 'Planned',
+    phase: 'Phase 07',
+    status: 'Available',
     title: 'Log Explorer',
     description: 'Cari dan pantau log sistem maupun aplikasi secara terpusat.',
     items: ['System, app, Docker, Nginx logs', 'Filter level dan keyword', 'Range waktu dan pagination', 'Live streaming via WebSocket'],
@@ -258,17 +259,7 @@ export default function DeviceDetail({ user, onLogout }: { user: User; onLogout:
 
           {tab === 'docker' && <DockerManager deviceId={device.id} online={device.online} canManage={!!device.can_manage} />}
 
-          {tab === 'logs' && (() => {
-            const module = plannedModules.find((m) => m.title === 'Log Explorer')!
-            return (
-              <div className="empty module-placeholder">
-                <span className="module-icon"><Icon name={module.icon} size={20} /></span>
-                <h3>{module.title}</h3>
-                <p>{module.description}</p>
-                <p className="module-phase">{module.status} · {module.phase}</p>
-              </div>
-            )
-          })()}
+          {tab === 'logs' && <LogExplorer deviceId={device.id} online={device.online} />}
         </>
       )}
     </Layout>

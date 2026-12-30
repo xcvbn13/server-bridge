@@ -168,6 +168,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/devices/{id}/docker/compose/{project}", s.requireUser(s.handleDockerComposeGet))
 	mux.HandleFunc("GET /api/devices/{id}/docker/compose/{project}/logs", s.requireUser(s.handleDockerComposeLogs))
 	mux.HandleFunc("POST /api/devices/{id}/docker/compose/{project}/action", s.requireUser(s.handleDockerComposeAction))
+	mux.HandleFunc("GET /api/devices/{id}/logs", s.requireUser(s.handleLogsQuery))
 	mux.HandleFunc("POST /api/devices/{id}/webrtc/session", s.requireUser(s.handleWebRTCSession))
 	mux.HandleFunc("GET /api/devices/{id}/webrtc", s.requireUser(s.handleWebRTC))
 	mux.HandleFunc("GET /api/devices/{id}/{kind}", s.requireUser(s.handleStream))

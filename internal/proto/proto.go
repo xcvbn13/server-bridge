@@ -396,3 +396,8 @@ type DockerComposeProject struct {
 type DockerComposeList struct {
 	Projects []DockerComposeProject `json:"projects"`
 }
+
+type LogQueryResult struct {
+	Entries    []LogEntry `json:"entries"`
+	NextCursor string     `json:"next_cursor,omitempty"`
+}

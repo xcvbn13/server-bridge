@@ -5,7 +5,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/xcvbn13/server-bridge/internal/proto"
 )
 
 func TestParseComposeProjects(t *testing.T) {
@@ -108,5 +111,25 @@ printf 'compose ok\n'
 	}
 	if _, err := dockerComposeAction(t.Context(), "proj", "rm -rf /"); err == nil {
 		t.Fatal("unsupported compose action should fail")
+	}
+}
+
+func TestDispatchComposeList(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/containers/json" {
+			_, _ = w.Write([]byte(`[{"Id":"c1","Names":["/p-web-1"],"Image":"nginx","State":"running","Status":"Up","Labels":{"com.docker.compose.project":"p","com.docker.compose.service":"web"}}]`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	t.Setenv("DOCKER_HOST", srv.URL)
+	res := dispatchManage(proto.ManageRequest{Op: "docker.compose.list"})
+	if !res.OK || !strings.Contains(string(res.Data), `"name":"p"`) {
+		t.Fatalf("compose list dispatch = %+v", res)
+	}
+	res = dispatchManage(proto.ManageRequest{Op: "logs.query", Args: []byte(`{"source":"system","level":"NOPE"}`)})
+	if res.OK || !strings.Contains(res.Error, "invalid log level") {
+		t.Fatalf("logs query dispatch = %+v", res)
 	}
 }

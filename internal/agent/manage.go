@@ -189,6 +189,41 @@ func dispatchManage(req proto.ManageRequest) proto.ManageResponse {
 		if err == nil {
 			data, err = dockerNetworkRemove(ctx, args.Network)
 		}
+	case "docker.compose.list":
+		data, err = dockerComposeList(ctx)
+	case "docker.compose.get":
+		var args struct {
+			Project string `json:"project"`
+		}
+		err = decodeManageArgs(req.Args, &args)
+		if err == nil {
+			data, err = dockerComposeProject(ctx, args.Project)
+		}
+	case "docker.compose.action":
+		var args struct {
+			Project string `json:"project"`
+			Action  string `json:"action"`
+		}
+		err = decodeManageArgs(req.Args, &args)
+		if err == nil {
+			data, err = dockerComposeAction(ctx, args.Project, args.Action)
+		}
+	case "docker.compose.logs":
+		var args struct {
+			Project string `json:"project"`
+			Service string `json:"service"`
+			Lines   int    `json:"lines"`
+		}
+		err = decodeManageArgs(req.Args, &args)
+		if err == nil {
+			data, err = dockerComposeLogs(ctx, args.Project, args.Service, args.Lines)
+		}
+	case "logs.query":
+		var args logQueryArgs
+		err = decodeManageArgs(req.Args, &args)
+		if err == nil {
+			data, err = logExplorerQuery(ctx, args)
+		}
 	default:
 		err = errors.New("unknown management operation")
 	}
