@@ -510,6 +510,73 @@ button.copy { white-space: nowrap; align-self: stretch; }
 .module-list { margin: 2px 0 0; padding-left: 18px; color: var(--muted); font-size: 13px; line-height: 1.6; }
 .module-phase { margin-top: auto; padding-top: 4px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 
+.detail-tabs { margin-bottom: 16px; flex-wrap: wrap; }
+.module-placeholder { margin-top: 0; }
+.service-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  gap: 16px;
+  align-items: start;
+}
+.service-list-card, .service-detail-card { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.service-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.service-head h3, .service-detail-head h3, .service-logs-head h3 { margin: 0; font-size: 15px; }
+.service-head .muted { margin: 3px 0 0; font-size: 12px; }
+.service-toolbar { margin-bottom: 0; }
+.service-toolbar .search { min-width: 150px; max-width: none; }
+.service-empty { margin: 0; font-size: 13px; }
+.service-list { display: flex; flex-direction: column; gap: 4px; max-height: 520px; overflow: auto; }
+.service-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  white-space: normal;
+}
+.service-row:hover:not(:disabled) { background: var(--hover-bg); color: var(--text); border-color: var(--line-soft); }
+.service-row.active { background: var(--accent-soft); border-color: var(--accent-border); }
+.service-row-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.service-row-main strong { font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
+.service-row-main span { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.service-row-side { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; color: var(--muted); }
+.service-detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.service-detail-head .muted { margin: 4px 0 0; font-size: 13px; }
+.service-rows { gap: 9px; }
+.service-deps { display: grid; gap: 10px; padding-top: 2px; }
+.dep-label { display: block; color: var(--muted); font-size: 12px; margin-bottom: 5px; }
+.dep-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.dep-chips code { padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; font-size: 11px; color: var(--muted); background: var(--code-bg); }
+.service-logs-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 2px; }
+.service-logs-head .muted { font-size: 12px; }
+.log-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 320px;
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--code-bg);
+  font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.log-line { display: grid; grid-template-columns: 140px 46px minmax(0, 1fr); gap: 8px; align-items: start; }
+.log-time { color: var(--muted); white-space: nowrap; }
+.log-level { font-weight: 600; font-size: 10px; letter-spacing: 0.02em; }
+.log-level.info { color: var(--muted); }
+.log-level.warn { color: var(--warn); }
+.log-level.error { color: var(--bad); }
+.log-message { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
+.pill.bad { color: var(--bad); border-color: var(--bad-border); background: var(--bad-bg); }
+
 .pill {
   display: inline-flex;
   align-items: center;
@@ -764,6 +831,7 @@ button.copy { white-space: nowrap; align-self: stretch; }
   .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .detail-grid { grid-template-columns: 1fr; }
   .module-grid { grid-template-columns: 1fr; }
+  .service-layout { grid-template-columns: 1fr; }
 }
 @media (hover: none) {
   .device-detail-link {
@@ -838,6 +906,8 @@ button.copy { white-space: nowrap; align-self: stretch; }
   .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .auth { padding: 22px 18px; }
   .user-chip span:last-child { display: none; }
+  .log-line { grid-template-columns: 1fr; gap: 1px; }
+  .service-row-side .pill { display: none; }
   .user-chip { padding: 3px; }
   .topbar { gap: 6px; }
   .topbar button.ghost { padding: 8px 10px; }

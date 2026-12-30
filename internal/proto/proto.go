@@ -1,13 +1,85 @@
 // Package proto is the wire framing shared by server and agent.
 package proto
 
+import "encoding/json"
+
 // Header is a single JSON line sent as the first bytes of every yamux stream
 // opened by the server, before raw payload bytes.
 type Header struct {
-	Kind      string `json:"kind"` // "vnc" | "ssh" | "resize" | "files" | "webrtc"
+	Kind      string `json:"kind"` // "vnc" | "ssh" | "resize" | "files" | "webrtc" | "manage" | "logs"
 	SessionID string `json:"session_id,omitempty"`
 	Cols      int    `json:"cols,omitempty"`
 	Rows      int    `json:"rows,omitempty"`
+}
+
+// ManageRequest is one structured management operation sent over a "manage"
+// yamux stream. Ops are fixed strings; Args carries operation-specific JSON.
+type ManageRequest struct {
+	Op   string          `json:"op"`
+	Args json.RawMessage `json:"args,omitempty"`
+}
+
+// ManageResponse is the reply to a ManageRequest.
+type ManageResponse struct {
+	OK    bool            `json:"ok"`
+	Error string          `json:"error,omitempty"`
+	Data  json.RawMessage `json:"data,omitempty"`
+}
+
+type LogEntry struct {
+	Timestamp string `json:"timestamp,omitempty"`
+	Source    string `json:"source,omitempty"`
+	Level     string `json:"level"`
+	Unit      string `json:"unit,omitempty"`
+	Container string `json:"container,omitempty"`
+	Message   string `json:"message"`
+}
+
+type ServiceUnit struct {
+	Name          string `json:"name"`
+	LoadState     string `json:"load_state"`
+	ActiveState   string `json:"active_state"`
+	SubState      string `json:"sub_state"`
+	Description   string `json:"description,omitempty"`
+	UnitFileState string `json:"unit_file_state,omitempty"`
+}
+
+type ServiceList struct {
+	Units []ServiceUnit `json:"units"`
+}
+
+type ServiceDetail struct {
+	Name                   string   `json:"name"`
+	Description            string   `json:"description,omitempty"`
+	LoadState              string   `json:"load_state,omitempty"`
+	ActiveState            string   `json:"active_state,omitempty"`
+	SubState               string   `json:"sub_state,omitempty"`
+	UnitFileState          string   `json:"unit_file_state,omitempty"`
+	FragmentPath           string   `json:"fragment_path,omitempty"`
+	DropInPaths            []string `json:"drop_in_paths,omitempty"`
+	MainPID                int      `json:"main_pid"`
+	ExecMainStartTimestamp string   `json:"exec_main_start_timestamp,omitempty"`
+	MemoryCurrent          uint64   `json:"memory_current"`
+	CPUUsageNSec           uint64   `json:"cpu_usage_nsec"`
+	Restart                string   `json:"restart,omitempty"`
+	RestartUSec            string   `json:"restart_usec,omitempty"`
+	Requires               []string `json:"requires,omitempty"`
+	Wants                  []string `json:"wants,omitempty"`
+	After                  []string `json:"after,omitempty"`
+	Before                 []string `json:"before,omitempty"`
+}
+
+type ServiceActionRequest struct {
+	Action string `json:"action"`
+}
+
+type ServiceActionResult struct {
+	OK      bool   `json:"ok"`
+	Message string `json:"message,omitempty"`
+}
+
+type ServiceLogs struct {
+	Entries []LogEntry `json:"entries"`
 }
 
 const (
