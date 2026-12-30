@@ -33,7 +33,7 @@ func serveManage(stream net.Conn, br *bufio.Reader) {
 
 func dispatchManage(req proto.ManageRequest) proto.ManageResponse {
 	timeout := 30 * time.Second
-	if req.Op == "docker.image.pull" || strings.HasPrefix(req.Op, "docker.compose.action") {
+	if req.Op == "docker.image.pull" || req.Op == "docker.container.action" || strings.HasPrefix(req.Op, "docker.compose.action") {
 		timeout = 2 * time.Minute
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -71,6 +71,50 @@ func dispatchManage(req proto.ManageRequest) proto.ManageResponse {
 		err = decodeManageArgs(req.Args, &args)
 		if err == nil {
 			data, err = serviceAction(ctx, args.Unit, args.Action)
+		}
+	case "docker.overview":
+		data, err = dockerOverview(ctx)
+	case "docker.containers":
+		var args struct {
+			All bool `json:"all"`
+		}
+		err = decodeManageArgs(req.Args, &args)
+		if err == nil {
+			data, err = dockerContainers(ctx, args.All)
+		}
+	case "docker.inspect":
+		var args struct {
+			Container string `json:"container"`
+		}
+		err = decodeManageArgs(req.Args, &args)
+		if err == nil {
+			data, err = dockerInspect(ctx, args.Container)
+		}
+	case "docker.logs":
+		var args struct {
+			Container string `json:"container"`
+			Lines     int    `json:"lines"`
+		}
+		err = decodeManageArgs(req.Args, &args)
+		if err == nil {
+			data, err = dockerLogs(ctx, args.Container, args.Lines)
+		}
+	case "docker.stats":
+		var args struct {
+			Container string `json:"container"`
+		}
+		err = decodeManageArgs(req.Args, &args)
+		if err == nil {
+			data, err = dockerStats(ctx, args.Container)
+		}
+	case "docker.container.action":
+		var args struct {
+			Container string `json:"container"`
+			Action    string `json:"action"`
+		}
+		err = decodeManageArgs(req.Args, &args)
+		if err == nil {
+			data, err = dockerContainerAction(ctx, args.Container, args.Action)
 		}
 	default:
 		err = errors.New("unknown management operation")

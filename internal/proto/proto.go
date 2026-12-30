@@ -218,3 +218,102 @@ type Metrics struct {
 	DiskTotal  uint64  `json:"disk_total"`
 	UptimeSec  int64   `json:"uptime_sec"`
 }
+
+type DockerOverview struct {
+	Available  bool   `json:"available"`
+	Version    string `json:"version,omitempty"`
+	OS         string `json:"os,omitempty"`
+	Arch       string `json:"arch,omitempty"`
+	Containers int    `json:"containers"`
+	Running    int    `json:"running"`
+	Paused     int    `json:"paused"`
+	Stopped    int    `json:"stopped"`
+	Images     int    `json:"images"`
+}
+
+type DockerPort struct {
+	IP          string `json:"ip,omitempty"`
+	PrivatePort int    `json:"private_port"`
+	PublicPort  int    `json:"public_port,omitempty"`
+	Type        string `json:"type,omitempty"`
+}
+
+type DockerContainer struct {
+	ID      string       `json:"id"`
+	Names   []string     `json:"names"`
+	Image   string       `json:"image"`
+	Command string       `json:"command,omitempty"`
+	Created int64        `json:"created"`
+	State   string       `json:"state"`
+	Status  string       `json:"status"`
+	Ports   []DockerPort `json:"ports,omitempty"`
+}
+
+type DockerList struct {
+	Containers []DockerContainer `json:"containers"`
+}
+
+type DockerMount struct {
+	Type        string `json:"type,omitempty"`
+	Source      string `json:"source,omitempty"`
+	Destination string `json:"destination,omitempty"`
+	RW          bool   `json:"rw"`
+}
+
+type DockerNetwork struct {
+	Name      string `json:"name"`
+	IPAddress string `json:"ip_address,omitempty"`
+	Gateway   string `json:"gateway,omitempty"`
+}
+
+type DockerInspect struct {
+	ID            string          `json:"id"`
+	Name          string          `json:"name"`
+	Image         string          `json:"image,omitempty"`
+	ImageID       string          `json:"image_id,omitempty"`
+	Created       string          `json:"created,omitempty"`
+	State         string          `json:"state,omitempty"`
+	Running       bool            `json:"running"`
+	Paused        bool            `json:"paused"`
+	Restarting    bool            `json:"restarting"`
+	Health        string          `json:"health,omitempty"`
+	ExitCode      int             `json:"exit_code"`
+	Error         string          `json:"error,omitempty"`
+	StartedAt     string          `json:"started_at,omitempty"`
+	FinishedAt    string          `json:"finished_at,omitempty"`
+	Command       []string        `json:"command,omitempty"`
+	Entrypoint    []string        `json:"entrypoint,omitempty"`
+	Env           []string        `json:"env,omitempty"`
+	WorkingDir    string          `json:"working_dir,omitempty"`
+	User          string          `json:"user,omitempty"`
+	RestartPolicy string          `json:"restart_policy,omitempty"`
+	RestartMax    int             `json:"restart_max,omitempty"`
+	Privileged    bool            `json:"privileged"`
+	LogDriver     string          `json:"log_driver,omitempty"`
+	MemoryLimit   int64           `json:"memory_limit,omitempty"`
+	NanoCPUs      int64           `json:"nano_cpus,omitempty"`
+	Mounts        []DockerMount   `json:"mounts,omitempty"`
+	Networks      []DockerNetwork `json:"networks,omitempty"`
+	Ports         []string        `json:"ports,omitempty"`
+	Pids          int             `json:"pids,omitempty"`
+}
+
+type DockerLogs struct {
+	Entries []LogEntry `json:"entries"`
+}
+
+type DockerStats struct {
+	CPUPercent float64 `json:"cpu_percent"`
+	MemUsed    uint64  `json:"mem_used"`
+	MemLimit   uint64  `json:"mem_limit"`
+	NetRx      uint64  `json:"net_rx"`
+	NetTx      uint64  `json:"net_tx"`
+	BlockRead  uint64  `json:"block_read"`
+	BlockWrite uint64  `json:"block_write"`
+	Pids       uint64  `json:"pids"`
+}
+
+type DockerActionResult struct {
+	OK      bool   `json:"ok"`
+	Message string `json:"message,omitempty"`
+}

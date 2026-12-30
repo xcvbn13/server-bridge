@@ -511,6 +511,52 @@ button.copy { white-space: nowrap; align-self: stretch; }
 .module-phase { margin-top: auto; padding-top: 4px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 
 .detail-tabs { margin-bottom: 16px; flex-wrap: wrap; }
+.docker-overview {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+.docker-overview > div { display: flex; flex-direction: column; gap: 2px; min-width: 72px; }
+.docker-overview span { color: var(--muted); font-size: 11px; }
+.docker-overview strong { font-size: 14px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.docker-overview button { margin-left: auto; }
+.docker-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 8px;
+}
+.docker-stats > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 9px;
+  background: var(--panel2);
+  min-width: 0;
+}
+.docker-stats span { color: var(--muted); font-size: 11px; }
+.docker-stats strong { font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.detail-row-block { flex-direction: column; gap: 6px; }
+.env-list {
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--code-bg);
+  color: var(--muted);
+  font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.detail-row code { white-space: pre-wrap; }
 .module-placeholder { margin-top: 0; }
 .service-layout {
   display: grid;

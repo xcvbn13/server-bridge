@@ -1,6 +1,6 @@
 # Phase 04 — Docker Management Core (Container)
 
-**Status:** Planned
+**Status:** Implemented
 **Dependency:** phase02
 **Tujuan:** mengelola container Docker dari halaman detail device.
 

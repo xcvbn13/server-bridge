@@ -5,6 +5,7 @@ import Layout from '../components/Layout'
 import Icon from '../components/Icons'
 import { ago, bytes, Stat, uptime, usage } from '../deviceFormat'
 import ServiceManager from '../components/ServiceManager'
+import DockerManager from '../components/DockerManager'
 
 const plannedModules = [
   {
@@ -17,8 +18,8 @@ const plannedModules = [
   },
   {
     icon: 'box',
-    phase: 'Phase 04–06',
-    status: 'Planned',
+    phase: 'Phase 04',
+    status: 'Available',
     title: 'Docker Management',
     description: 'Kelola container, image, volume, network, dan Compose dari browser.',
     items: ['Lifecycle container dan logs', 'Inspect dan resource usage', 'Image, volume, network', 'Docker Compose management'],
@@ -255,8 +256,10 @@ export default function DeviceDetail({ user, onLogout }: { user: User; onLogout:
 
           {tab === 'services' && <ServiceManager deviceId={device.id} online={device.online} canManage={!!device.can_manage} />}
 
-          {(tab === 'docker' || tab === 'logs') && (() => {
-            const module = plannedModules.find((m) => (tab === 'docker' ? m.title === 'Docker Management' : m.title === 'Log Explorer'))!
+          {tab === 'docker' && <DockerManager deviceId={device.id} online={device.online} canManage={!!device.can_manage} />}
+
+          {tab === 'logs' && (() => {
+            const module = plannedModules.find((m) => m.title === 'Log Explorer')!
             return (
               <div className="empty module-placeholder">
                 <span className="module-icon"><Icon name={module.icon} size={20} /></span>
