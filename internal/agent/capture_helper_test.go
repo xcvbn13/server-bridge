@@ -1,10 +1,14 @@
 package agent
 
 import (
+	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/pion/rtcp"
 )
 
 func TestCaptureHelperEnabled(t *testing.T) {
@@ -102,5 +106,34 @@ func TestNativeCaptureArgs(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("args %q missing %q", joined, want)
 		}
+	}
+}
+
+func TestHasKeyframeRequest(t *testing.T) {
+	if hasKeyframeRequest(nil) {
+		t.Fatal("nil packets requested keyframe")
+	}
+	if !hasKeyframeRequest([]rtcp.Packet{&rtcp.PictureLossIndication{MediaSSRC: 1}}) {
+		t.Fatal("PLI not detected")
+	}
+	if hasKeyframeRequest([]rtcp.Packet{&rtcp.TransportLayerNack{MediaSSRC: 1}}) {
+		t.Fatal("NACK treated as keyframe request")
+	}
+}
+
+func TestRequestNativeKeyframe(t *testing.T) {
+	client, server := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+	proc := &captureProcess{ipc: client}
+	done := make(chan []byte, 1)
+	go func() {
+		buf := make([]byte, len(nativeKeyframeRequest))
+		_, _ = io.ReadFull(server, buf)
+		done <- buf
+	}()
+	proc.requestNativeKeyframe()
+	if got := string(<-done); got != nativeKeyframeRequest {
+		t.Fatalf("request = %q", got)
 	}
 }

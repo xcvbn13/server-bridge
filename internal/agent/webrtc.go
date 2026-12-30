@@ -19,6 +19,7 @@ import (
 
 	"github.com/pion/interceptor"
 	"github.com/pion/interceptor/pkg/nack"
+	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
 
@@ -194,6 +195,15 @@ func (c *captureController) request(settings webRTCSettings) error {
 		return nil
 	}
 	return c.restartLocked()
+}
+
+func (c *captureController) requestKeyframe() {
+	c.mu.Lock()
+	proc := c.proc
+	c.mu.Unlock()
+	if proc != nil {
+		proc.requestNativeKeyframe()
+	}
 }
 
 func (c *captureController) restart() error {
@@ -390,7 +400,7 @@ func runWebRTC(stream net.Conn, br *bufio.Reader, captureMode, streamSessionID s
 						notify("webrtc capture: " + err.Error())
 						return
 					}
-					go monitorSenderFeedback(sender, runDone)
+					go monitorSenderFeedback(sender, ctrl, runDone)
 					go watchCaptureResize(ctrl, captureMode, runDone)
 				}()
 			}
@@ -584,20 +594,40 @@ func newWebRTCPeer(writer *webRTCWriter, codec string, iceServers []proto.ICESer
 	return pc, track, sender, nil
 }
 
-func monitorSenderFeedback(sender *webrtc.RTPSender, done <-chan struct{}) {
+func monitorSenderFeedback(sender *webrtc.RTPSender, ctrl *captureController, done <-chan struct{}) {
 	if sender == nil {
 		return
 	}
+	var lastKeyframeRequest time.Time
 	for {
 		select {
 		case <-done:
 			return
 		default:
 		}
-		if _, _, err := sender.ReadRTCP(); err != nil {
+		packets, _, err := sender.ReadRTCP()
+		if err != nil {
 			return
 		}
+		if !hasKeyframeRequest(packets) || ctrl == nil {
+			continue
+		}
+		if time.Since(lastKeyframeRequest) < 200*time.Millisecond {
+			continue
+		}
+		lastKeyframeRequest = time.Now()
+		ctrl.requestKeyframe()
 	}
+}
+
+func hasKeyframeRequest(packets []rtcp.Packet) bool {
+	for _, packet := range packets {
+		switch packet.(type) {
+		case *rtcp.PictureLossIndication, *rtcp.FullIntraRequest:
+			return true
+		}
+	}
+	return false
 }
 
 func currentDesktopSize(captureMode string) string {
@@ -884,12 +914,13 @@ func startRTPCapture(track *webrtc.TrackLocalStaticRTP, codec string, fps int, s
 
 type captureProcess struct {
 	*exec.Cmd
-	conn    *net.UDPConn
-	ipc     net.Conn
-	notify  func(string)
-	done    chan struct{}
-	mu      sync.Mutex
-	stopped bool
+	conn       *net.UDPConn
+	ipc        net.Conn
+	ipcWriteMu sync.Mutex
+	notify     func(string)
+	done       chan struct{}
+	mu         sync.Mutex
+	stopped    bool
 }
 
 func (p *captureProcess) stopRequested() bool {

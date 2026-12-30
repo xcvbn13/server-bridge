@@ -34,6 +34,7 @@ const (
 	captureHelperAssetPrefix = "helper/server-bridge-capture-linux-"
 	nativeFrameHeaderLen     = 28
 	maxNativeFramePayload    = 8 << 20
+	nativeKeyframeRequest    = "SBKR"
 )
 
 func captureHelperEnabled() bool {
@@ -143,6 +144,20 @@ func tryNativeCapture(backend string, track *webrtc.TrackLocalStaticRTP, setting
 	}
 	log.Printf("webrtc capture: native %s helper active", backend)
 	return proc, true
+}
+
+func (p *captureProcess) requestNativeKeyframe() {
+	if p == nil || p.ipc == nil {
+		return
+	}
+	p.ipcWriteMu.Lock()
+	defer p.ipcWriteMu.Unlock()
+	_ = p.ipc.SetWriteDeadline(time.Now().Add(200 * time.Millisecond))
+	_, err := p.ipc.Write([]byte(nativeKeyframeRequest))
+	_ = p.ipc.SetWriteDeadline(time.Time{})
+	if err != nil {
+		return
+	}
 }
 
 func nativeCaptureArgs(backend string, settings webRTCSettings) []string {

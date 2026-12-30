@@ -3,7 +3,7 @@ mod convert;
 mod encode;
 mod ipc;
 
-use std::os::fd::FromRawFd;
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
@@ -127,6 +127,9 @@ fn run() -> Result<(), String> {
     stream
         .set_write_timeout(Some(Duration::from_secs(2)))
         .map_err(|e| format!("set IPC timeout: {e}"))?;
+    let ipc_fd = stream.as_raw_fd();
+    let mut key_requested = false;
+    let mut ipc_buf = Vec::with_capacity(64);
 
     let start = Instant::now();
     let interval = Duration::from_secs_f64(1.0 / cfg.fps as f64);
@@ -152,8 +155,42 @@ fn run() -> Result<(), String> {
             .map(|t| now.duration_since(t) >= keepalive)
             .unwrap_or(true);
 
-        if changed || keepalive_due {
-            let force_keyframe = !have_prev || keepalive_due;
+        let mut read_buf = [0u8; 64];
+        let n = unsafe {
+            libc::recv(
+                ipc_fd,
+                read_buf.as_mut_ptr().cast(),
+                read_buf.len(),
+                libc::MSG_DONTWAIT,
+            )
+        };
+        if n == 0 {
+            return Ok(());
+        }
+        if n > 0 {
+            ipc_buf.extend_from_slice(&read_buf[..n as usize]);
+            while let Some(pos) = ipc_buf
+                .windows(4)
+                .position(|w| w == ipc::REQUEST_KEYFRAME)
+            {
+                key_requested = true;
+                ipc_buf.drain(..pos + 4);
+            }
+            if ipc_buf.len() > 64 {
+                ipc_buf.drain(..ipc_buf.len() - 64);
+            }
+        } else {
+            let err = std::io::Error::last_os_error();
+            if !matches!(
+                err.kind(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+            ) {
+                return Err(format!("read IPC keyframe request: {err}"));
+            }
+        }
+
+        if changed || keepalive_due || key_requested {
+            let force_keyframe = !have_prev || keepalive_due || key_requested;
             let (y, u, v) = converter.convert(&frame_buf, info.stride, info.format)?;
             let encoded = encoder.encode(y, u, v, force_keyframe, pts)?;
             if let Some(frame) = encoded {
@@ -174,6 +211,7 @@ fn run() -> Result<(), String> {
                 have_prev = true;
                 last_emit = Some(now);
                 pts += 1;
+                key_requested = false;
             }
         }
 

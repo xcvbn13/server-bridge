@@ -6,6 +6,7 @@ pub const HEADER_LEN: usize = 28;
 pub const MAGIC: [u8; 4] = *b"SBCF";
 pub const VERSION: u8 = 1;
 pub const FLAG_KEYFRAME: u8 = 1;
+pub const REQUEST_KEYFRAME: [u8; 4] = *b"SBKR";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FrameHeader {

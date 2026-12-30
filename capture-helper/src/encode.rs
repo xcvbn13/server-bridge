@@ -241,5 +241,14 @@ mod tests {
         assert!(types.contains(&7), "missing SPS: {types:?}");
         assert!(types.contains(&8), "missing PPS: {types:?}");
         assert!(types.contains(&5), "missing IDR: {types:?}");
+
+        let p = enc.encode(&y, &u, &v, false, 1).unwrap().expect("second frame");
+        assert!(!p.keyframe);
+        let forced = enc
+            .encode(&y, &u, &v, true, 2)
+            .unwrap()
+            .expect("forced keyframe");
+        assert!(forced.keyframe);
+        assert!(nal_types(&forced.data).contains(&5));
     }
 }

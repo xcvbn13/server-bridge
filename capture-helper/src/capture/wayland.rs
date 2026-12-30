@@ -31,12 +31,16 @@ impl Drop for ShmMap {
     }
 }
 
+struct PendingFrame {
+    frame: ZwlrScreencopyFrameV1,
+    buffer: Option<wl_buffer::WlBuffer>,
+}
+
 struct WaylandState {
     shm: Option<wl_shm::WlShm>,
     output: Option<wl_output::WlOutput>,
     manager: Option<ZwlrScreencopyManagerV1>,
     map: Option<ShmMap>,
-    buffer: Option<wl_buffer::WlBuffer>,
     format: Option<wl_shm::Format>,
     width: u32,
     height: u32,
@@ -44,6 +48,7 @@ struct WaylandState {
     y_invert: bool,
     ready: bool,
     failed: Option<String>,
+    pending: Option<PendingFrame>,
 }
 
 impl Default for WaylandState {
@@ -53,7 +58,6 @@ impl Default for WaylandState {
             output: None,
             manager: None,
             map: None,
-            buffer: None,
             format: None,
             width: 0,
             height: 0,
@@ -61,6 +65,7 @@ impl Default for WaylandState {
             y_invert: false,
             ready: false,
             failed: None,
+            pending: None,
         }
     }
 }
@@ -69,9 +74,6 @@ impl WaylandState {
     fn ensure_map(&mut self, size: usize) -> Result<(), String> {
         if self.map.as_ref().is_some_and(|m| m.len == size) {
             return Ok(());
-        }
-        if let Some(buffer) = self.buffer.take() {
-            buffer.destroy();
         }
         self.map = None;
 
@@ -194,10 +196,11 @@ impl Dispatch<ZwlrScreencopyFrameV1, ()> for WaylandState {
                     state.failed = Some("wl_shm missing".into());
                     return;
                 };
-                let pool = {
-                    let map = state.map.as_ref().unwrap();
-                    shm.create_pool(map.fd.as_fd(), size as i32, qh, ())
+                let Some(map) = state.map.as_ref() else {
+                    state.failed = Some("frame map missing".into());
+                    return;
                 };
+                let pool = shm.create_pool(map.fd.as_fd(), size as i32, qh, ());
                 let buffer = pool.create_buffer(
                     0,
                     width as i32,
@@ -207,16 +210,20 @@ impl Dispatch<ZwlrScreencopyFrameV1, ()> for WaylandState {
                     qh,
                     (),
                 );
-                // The buffer keeps the mapping alive after its pool is gone.
                 pool.destroy();
-                frame.copy(&buffer);
+                let Some(pending) = state.pending.as_mut() else {
+                    buffer.destroy();
+                    state.failed = Some("screencopy frame missing".into());
+                    return;
+                };
+                if let Some(old) = pending.buffer.replace(buffer) {
+                    old.destroy();
+                }
+                frame.copy(pending.buffer.as_ref().unwrap());
                 state.format = Some(format);
                 state.width = width;
                 state.height = height;
                 state.stride = stride;
-                if let Some(old) = state.buffer.replace(buffer) {
-                    old.destroy();
-                }
             }
             zwlr_screencopy_frame_v1::Event::Flags { flags } => {
                 if let WEnum::Value(flags) = flags {
@@ -237,85 +244,70 @@ impl Dispatch<ZwlrScreencopyFrameV1, ()> for WaylandState {
 
 delegate_noop!(WaylandState: ignore wl_shm::WlShm);
 delegate_noop!(WaylandState: ignore wl_shm_pool::WlShmPool);
-delegate_noop!(WaylandState: ignore wl_buffer::WlBuffer);
+impl Dispatch<wl_buffer::WlBuffer, ()> for WaylandState {
+    fn event(
+        _: &mut Self,
+        _: &wl_buffer::WlBuffer,
+        _: wl_buffer::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
 delegate_noop!(WaylandState: ignore wl_output::WlOutput);
 delegate_noop!(WaylandState: ignore ZwlrScreencopyManagerV1);
 
-pub struct WaylandCapture {
-    _conn: Connection,
-    queue: EventQueue<WaylandState>,
-    state: WaylandState,
-    first: Option<Vec<u8>>,
-    info: FrameInfo,
-}
-
-impl WaylandCapture {
-    pub fn new() -> Result<Self, String> {
-        let conn = Connection::connect_to_env()
-            .map_err(|e| format!("connect Wayland: {e}"))?;
-        let mut queue = conn.new_event_queue();
-        let qh = queue.handle();
-        conn.display().get_registry(&qh, ());
-        let mut state = WaylandState::default();
-        queue
-            .roundtrip(&mut state)
-            .map_err(|e| format!("Wayland registry roundtrip: {e}"))?;
-
-        if state.shm.is_none() {
-            return Err("Wayland compositor has no wl_shm".into());
-        }
-        if state.output.is_none() {
-            return Err("Wayland compositor has no wl_output".into());
-        }
-        if state.manager.is_none() {
-            return Err("Wayland compositor has no zwlr_screencopy_manager_v1".into());
-        }
-
-        let mut first = Vec::new();
-        let info = capture_into(&mut queue, &mut state, &mut first)?;
-        Ok(Self {
-            _conn: conn,
-            queue,
-            state,
-            first: Some(first),
-            info,
-        })
-    }
-}
-
-fn capture_into(
-    queue: &mut EventQueue<WaylandState>,
+fn start_frame(
+    queue: &EventQueue<WaylandState>,
     state: &mut WaylandState,
-    out: &mut Vec<u8>,
-) -> Result<FrameInfo, String> {
+) -> Result<(), String> {
     state.ready = false;
     state.failed = None;
     state.y_invert = false;
     let qh = queue.handle();
-    let frame = {
-        let manager = state
-            .manager
-            .as_ref()
-            .ok_or_else(|| "screencopy manager missing".to_string())?;
-        let output = state
-            .output
-            .as_ref()
-            .ok_or_else(|| "Wayland output missing".to_string())?;
-        manager.capture_output(1, output, &qh, ())
-    };
+    let manager = state
+        .manager
+        .as_ref()
+        .ok_or_else(|| "screencopy manager missing".to_string())?;
+    let output = state
+        .output
+        .as_ref()
+        .ok_or_else(|| "Wayland output missing".to_string())?;
+    let frame = manager.capture_output(1, output, &qh, ());
+    state.pending = Some(PendingFrame {
+        frame,
+        buffer: None,
+    });
+    // Send capture request now so the compositor works while encoder runs.
     queue
         .flush()
         .map_err(|e| format!("Wayland flush: {e}"))?;
+    Ok(())
+}
+
+fn finish_frame(
+    queue: &mut EventQueue<WaylandState>,
+    state: &mut WaylandState,
+    out: &mut Vec<u8>,
+) -> Result<FrameInfo, String> {
     while !state.ready && state.failed.is_none() {
         queue
-            .blocking_dispatch(state)
+            .dispatch_pending(state)
             .map_err(|e| format!("Wayland dispatch: {e}"))?;
-    }
-    frame.destroy();
-    if let Some(buffer) = state.buffer.take() {
-        buffer.destroy();
+        if !state.ready && state.failed.is_none() {
+            queue
+                .blocking_dispatch(state)
+                .map_err(|e| format!("Wayland dispatch: {e}"))?;
+        }
     }
     if let Some(err) = state.failed.take() {
+        if let Some(pending) = state.pending.take() {
+            if let Some(buffer) = pending.buffer {
+                buffer.destroy();
+            }
+            pending.frame.destroy();
+        }
         return Err(err);
     }
     let map = state
@@ -344,6 +336,12 @@ fn capture_into(
         Some(wl_shm::Format::Xbgr8888 | wl_shm::Format::Abgr8888) => PixelFormat::Rgba,
         _ => PixelFormat::Bgra,
     };
+    if let Some(pending) = state.pending.take() {
+        if let Some(buffer) = pending.buffer {
+            buffer.destroy();
+        }
+        pending.frame.destroy();
+    }
     Ok(FrameInfo {
         width,
         height,
@@ -352,16 +350,63 @@ fn capture_into(
     })
 }
 
+pub struct WaylandCapture {
+    _conn: Connection,
+    queue: EventQueue<WaylandState>,
+    state: WaylandState,
+    pending: Option<Vec<u8>>,
+    info: FrameInfo,
+}
+
+impl WaylandCapture {
+    pub fn new() -> Result<Self, String> {
+        let conn = Connection::connect_to_env()
+            .map_err(|e| format!("connect Wayland: {e}"))?;
+        let mut queue = conn.new_event_queue();
+        let qh = queue.handle();
+        conn.display().get_registry(&qh, ());
+        let mut state = WaylandState::default();
+        queue
+            .roundtrip(&mut state)
+            .map_err(|e| format!("Wayland registry roundtrip: {e}"))?;
+
+        if state.shm.is_none() {
+            return Err("Wayland compositor has no wl_shm".into());
+        }
+        if state.output.is_none() {
+            return Err("Wayland compositor has no wl_output".into());
+        }
+        if state.manager.is_none() {
+            return Err("Wayland compositor has no zwlr_screencopy_manager_v1".into());
+        }
+
+        start_frame(&queue, &mut state)?;
+        let mut first = Vec::new();
+        let info = finish_frame(&mut queue, &mut state, &mut first)?;
+        // Kick the next copy immediately; encode overlaps with compositor paint.
+        start_frame(&queue, &mut state)?;
+        Ok(Self {
+            _conn: conn,
+            queue,
+            state,
+            pending: Some(first),
+            info,
+        })
+    }
+}
+
 impl Capture for WaylandCapture {
     fn dimensions(&self) -> (u32, u32) {
         (self.info.width, self.info.height)
     }
 
     fn capture(&mut self, out: &mut Vec<u8>) -> Result<FrameInfo, String> {
-        if let Some(first) = self.first.take() {
+        if let Some(first) = self.pending.take() {
             *out = first;
             return Ok(self.info);
         }
-        capture_into(&mut self.queue, &mut self.state, out)
+        let info = finish_frame(&mut self.queue, &mut self.state, out)?;
+        start_frame(&self.queue, &mut self.state)?;
+        Ok(info)
     }
 }
