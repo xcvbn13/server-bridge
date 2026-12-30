@@ -511,6 +511,20 @@ button.copy { white-space: nowrap; align-self: stretch; }
 .module-phase { margin-top: auto; padding-top: 4px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 
 .detail-tabs { margin-bottom: 16px; flex-wrap: wrap; }
+.docker-subtabs { margin-top: -4px; }
+.resource-create {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+  align-items: end;
+  padding: 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 9px;
+  background: var(--panel2);
+}
+.resource-create label { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 11px; color: var(--muted); }
+.resource-create input { min-width: 0; }
+.resource-create button { min-height: 36px; }
 .docker-overview {
   display: flex;
   align-items: center;

@@ -317,3 +317,57 @@ type DockerActionResult struct {
 	OK      bool   `json:"ok"`
 	Message string `json:"message,omitempty"`
 }
+
+type DockerImage struct {
+	ID       string   `json:"id"`
+	RepoTags []string `json:"repo_tags,omitempty"`
+	Size     int64    `json:"size"`
+	Created  int64    `json:"created"`
+}
+
+type DockerImageList struct {
+	Images []DockerImage `json:"images"`
+}
+
+type DockerImageInspect struct {
+	ID           string            `json:"id"`
+	RepoTags     []string          `json:"repo_tags,omitempty"`
+	RepoDigests  []string          `json:"repo_digests,omitempty"`
+	Architecture string            `json:"architecture,omitempty"`
+	OS           string            `json:"os,omitempty"`
+	Size         int64             `json:"size"`
+	Created      string            `json:"created,omitempty"`
+	LayerCount   int               `json:"layer_count"`
+	Labels       map[string]string `json:"labels,omitempty"`
+}
+
+type DockerVolume struct {
+	Name       string            `json:"name"`
+	Driver     string            `json:"driver"`
+	Mountpoint string            `json:"mountpoint,omitempty"`
+	CreatedAt  string            `json:"created_at,omitempty"`
+	Labels     map[string]string `json:"labels,omitempty"`
+}
+
+type DockerVolumeList struct {
+	Volumes []DockerVolume `json:"volumes"`
+}
+
+type DockerNetworkResource struct {
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	Driver     string   `json:"driver"`
+	Scope      string   `json:"scope,omitempty"`
+	Created    string   `json:"created,omitempty"`
+	Subnets    []string `json:"subnets,omitempty"`
+	Containers []string `json:"containers,omitempty"`
+}
+
+type DockerNetworkList struct {
+	Networks []DockerNetworkResource `json:"networks"`
+}
+
+type DockerCreateResult struct {
+	ID      string `json:"id,omitempty"`
+	Warning string `json:"warning,omitempty"`
+}

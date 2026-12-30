@@ -11,7 +11,7 @@ halaman detail perangkat.
 | [phase02](phase02.md) | Agent Management RPC & Service Manager Read | Implemented |
 | [phase03](phase03.md) | Service Manager Control & Policy | Implemented |
 | [phase04](phase04.md) | Docker Management Core (Container) | Implemented |
-| [phase05](phase05.md) | Docker Resources (Image, Volume, Network) | Planned |
+| [phase05](phase05.md) | Docker Resources (Image, Volume, Network) | Implemented |
 | [phase06](phase06.md) | Docker Compose Management | Planned |
 | [phase07](phase07.md) | Log Explorer Core | Planned |
 | [phase08](phase08.md) | Log Explorer Live Streaming & Hardening | Planned |

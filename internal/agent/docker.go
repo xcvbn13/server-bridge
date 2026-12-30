@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -19,7 +20,12 @@ import (
 	"github.com/xcvbn13/server-bridge/internal/proto"
 )
 
-var containerRefRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
+var (
+	containerRefRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
+	imageRefRE     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,180}$`)
+	volumeNameRE   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
+	driverRE       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
+)
 
 const maxDockerResponse = 8 << 20
 
@@ -54,13 +60,24 @@ func validContainerRef(ref string) bool {
 }
 
 func (d *dockerAPI) do(ctx context.Context, method, path string, q url.Values) ([]byte, int, error) {
+	return d.doBody(ctx, method, path, q, nil)
+}
+
+func (d *dockerAPI) doBody(ctx context.Context, method, path string, q url.Values, payload []byte) ([]byte, int, error) {
 	u := d.base + path
 	if len(q) > 0 {
 		u += "?" + q.Encode()
 	}
-	req, err := http.NewRequestWithContext(ctx, method, u, nil)
+	var reqBody io.Reader
+	if payload != nil {
+		reqBody = bytes.NewReader(payload)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u, reqBody)
 	if err != nil {
 		return nil, 0, err
+	}
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := d.client.Do(req)
 	if err != nil {
@@ -499,4 +516,287 @@ func dockerContainerAction(ctx context.Context, ref, action string) (proto.Docke
 		return proto.DockerActionResult{}, err
 	}
 	return proto.DockerActionResult{OK: true, Message: fmt.Sprintf("%s ok (%d)", action, status)}, nil
+}
+
+func validImageRef(ref string) bool {
+	return imageRefRE.MatchString(ref)
+}
+
+func dockerImages(ctx context.Context) (proto.DockerImageList, error) {
+	d := newDockerAPI()
+	body, _, err := d.do(ctx, http.MethodGet, "/images/json", nil)
+	if err != nil {
+		return proto.DockerImageList{}, err
+	}
+	var raw []struct {
+		ID       string   `json:"Id"`
+		RepoTags []string `json:"RepoTags"`
+		Size     int64    `json:"Size"`
+		Created  int64    `json:"Created"`
+	}
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return proto.DockerImageList{}, errors.New("invalid docker images response")
+	}
+	out := proto.DockerImageList{Images: make([]proto.DockerImage, 0, len(raw))}
+	for _, i := range raw {
+		out.Images = append(out.Images, proto.DockerImage{ID: i.ID, RepoTags: i.RepoTags, Size: i.Size, Created: i.Created})
+	}
+	return out, nil
+}
+
+func dockerImageInspect(ctx context.Context, ref string) (proto.DockerImageInspect, error) {
+	if !validImageRef(ref) {
+		return proto.DockerImageInspect{}, errors.New("invalid image id")
+	}
+	d := newDockerAPI()
+	body, _, err := d.do(ctx, http.MethodGet, "/images/"+url.PathEscape(ref)+"/json", nil)
+	if err != nil {
+		return proto.DockerImageInspect{}, err
+	}
+	var raw struct {
+		ID           string   `json:"Id"`
+		RepoTags     []string `json:"RepoTags"`
+		RepoDigests  []string `json:"RepoDigests"`
+		Architecture string   `json:"Architecture"`
+		OS           string   `json:"Os"`
+		Size         int64    `json:"Size"`
+		Created      string   `json:"Created"`
+		Config       struct {
+			Labels map[string]string `json:"Labels"`
+		} `json:"Config"`
+		RootFS struct {
+			Layers []string `json:"Layers"`
+		} `json:"RootFS"`
+	}
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return proto.DockerImageInspect{}, errors.New("invalid docker image inspect response")
+	}
+	labels := make(map[string]string, len(raw.Config.Labels))
+	for k, v := range raw.Config.Labels {
+		upper := strings.ToUpper(k)
+		for _, marker := range []string{"PASS", "TOKEN", "SECRET", "KEY"} {
+			if strings.Contains(upper, marker) {
+				v = "<redacted>"
+				break
+			}
+		}
+		labels[k] = v
+	}
+	return proto.DockerImageInspect{
+		ID: raw.ID, RepoTags: raw.RepoTags, RepoDigests: raw.RepoDigests,
+		Architecture: raw.Architecture, OS: raw.OS, Size: raw.Size, Created: raw.Created,
+		LayerCount: len(raw.RootFS.Layers), Labels: labels,
+	}, nil
+}
+
+func dockerImageRemove(ctx context.Context, ref string) (proto.DockerActionResult, error) {
+	if !validImageRef(ref) {
+		return proto.DockerActionResult{}, errors.New("invalid image id")
+	}
+	d := newDockerAPI()
+	_, _, err := d.do(ctx, http.MethodDelete, "/images/"+url.PathEscape(ref), nil)
+	if err != nil {
+		return proto.DockerActionResult{}, err
+	}
+	return proto.DockerActionResult{OK: true, Message: "image removed"}, nil
+}
+
+func dockerVolumes(ctx context.Context) (proto.DockerVolumeList, error) {
+	d := newDockerAPI()
+	body, _, err := d.do(ctx, http.MethodGet, "/volumes", nil)
+	if err != nil {
+		return proto.DockerVolumeList{}, err
+	}
+	var raw struct {
+		Volumes []struct {
+			Name       string            `json:"Name"`
+			Driver     string            `json:"Driver"`
+			Mountpoint string            `json:"Mountpoint"`
+			CreatedAt  string            `json:"CreatedAt"`
+			Labels     map[string]string `json:"Labels"`
+		} `json:"Volumes"`
+	}
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return proto.DockerVolumeList{}, errors.New("invalid docker volumes response")
+	}
+	out := proto.DockerVolumeList{Volumes: make([]proto.DockerVolume, 0, len(raw.Volumes))}
+	for _, v := range raw.Volumes {
+		out.Volumes = append(out.Volumes, proto.DockerVolume{Name: v.Name, Driver: v.Driver, Mountpoint: v.Mountpoint, CreatedAt: v.CreatedAt, Labels: v.Labels})
+	}
+	return out, nil
+}
+
+func dockerVolumeInspect(ctx context.Context, name string) (proto.DockerVolume, error) {
+	if !volumeNameRE.MatchString(name) {
+		return proto.DockerVolume{}, errors.New("invalid volume name")
+	}
+	d := newDockerAPI()
+	body, _, err := d.do(ctx, http.MethodGet, "/volumes/"+url.PathEscape(name), nil)
+	if err != nil {
+		return proto.DockerVolume{}, err
+	}
+	var raw struct {
+		Name       string            `json:"Name"`
+		Driver     string            `json:"Driver"`
+		Mountpoint string            `json:"Mountpoint"`
+		CreatedAt  string            `json:"CreatedAt"`
+		Labels     map[string]string `json:"Labels"`
+	}
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return proto.DockerVolume{}, errors.New("invalid docker volume response")
+	}
+	return proto.DockerVolume{Name: raw.Name, Driver: raw.Driver, Mountpoint: raw.Mountpoint, CreatedAt: raw.CreatedAt, Labels: raw.Labels}, nil
+}
+
+func dockerVolumeCreate(ctx context.Context, name, driver string) (proto.DockerCreateResult, error) {
+	if !volumeNameRE.MatchString(name) {
+		return proto.DockerCreateResult{}, errors.New("invalid volume name")
+	}
+	if driver == "" {
+		driver = "local"
+	}
+	if !driverRE.MatchString(driver) {
+		return proto.DockerCreateResult{}, errors.New("invalid volume driver")
+	}
+	payload, _ := json.Marshal(map[string]any{"Name": name, "Driver": driver})
+	d := newDockerAPI()
+	body, _, err := d.doBody(ctx, http.MethodPost, "/volumes/create", nil, payload)
+	if err != nil {
+		return proto.DockerCreateResult{}, err
+	}
+	var raw struct {
+		Name string `json:"Name"`
+	}
+	_ = json.Unmarshal(body, &raw)
+	return proto.DockerCreateResult{ID: raw.Name}, nil
+}
+
+func dockerVolumeRemove(ctx context.Context, name string) (proto.DockerActionResult, error) {
+	if !volumeNameRE.MatchString(name) {
+		return proto.DockerActionResult{}, errors.New("invalid volume name")
+	}
+	d := newDockerAPI()
+	_, _, err := d.do(ctx, http.MethodDelete, "/volumes/"+url.PathEscape(name), nil)
+	if err != nil {
+		return proto.DockerActionResult{}, err
+	}
+	return proto.DockerActionResult{OK: true, Message: "volume removed"}, nil
+}
+
+func parseDockerNetworks(body []byte) ([]proto.DockerNetworkResource, error) {
+	var raw []struct {
+		ID      string `json:"Id"`
+		Name    string `json:"Name"`
+		Driver  string `json:"Driver"`
+		Scope   string `json:"Scope"`
+		Created string `json:"Created"`
+		IPAM    struct {
+			Config []struct {
+				Subnet string `json:"Subnet"`
+			} `json:"Config"`
+		} `json:"IPAM"`
+		Containers map[string]struct {
+			Name string `json:"Name"`
+		} `json:"Containers"`
+	}
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return nil, errors.New("invalid docker networks response")
+	}
+	out := make([]proto.DockerNetworkResource, 0, len(raw))
+	for _, n := range raw {
+		item := proto.DockerNetworkResource{ID: n.ID, Name: n.Name, Driver: n.Driver, Scope: n.Scope, Created: n.Created}
+		for _, c := range n.IPAM.Config {
+			if c.Subnet != "" {
+				item.Subnets = append(item.Subnets, c.Subnet)
+			}
+		}
+		for _, c := range n.Containers {
+			name := strings.TrimPrefix(c.Name, "/")
+			if name == "" {
+				name = c.Name
+			}
+			item.Containers = append(item.Containers, name)
+		}
+		out = append(out, item)
+	}
+	return out, nil
+}
+
+func dockerNetworks(ctx context.Context) (proto.DockerNetworkList, error) {
+	d := newDockerAPI()
+	body, _, err := d.do(ctx, http.MethodGet, "/networks", nil)
+	if err != nil {
+		return proto.DockerNetworkList{}, err
+	}
+	networks, err := parseDockerNetworks(body)
+	if err != nil {
+		return proto.DockerNetworkList{}, err
+	}
+	return proto.DockerNetworkList{Networks: networks}, nil
+}
+
+func dockerNetworkInspect(ctx context.Context, id string) (proto.DockerNetworkResource, error) {
+	if !containerRefRE.MatchString(id) {
+		return proto.DockerNetworkResource{}, errors.New("invalid network id")
+	}
+	d := newDockerAPI()
+	body, _, err := d.do(ctx, http.MethodGet, "/networks/"+url.PathEscape(id), nil)
+	if err != nil {
+		return proto.DockerNetworkResource{}, err
+	}
+	// Single-object payload: wrap to reuse the list parser.
+	var wrapped []byte
+	if len(body) > 0 && body[0] == '{' {
+		wrapped = append(append([]byte("["), body...), ']')
+	} else {
+		wrapped = body
+	}
+	networks, err := parseDockerNetworks(wrapped)
+	if err != nil || len(networks) == 0 {
+		return proto.DockerNetworkResource{}, errors.New("invalid docker network response")
+	}
+	return networks[0], nil
+}
+
+func dockerNetworkCreate(ctx context.Context, name, driver, subnet string) (proto.DockerCreateResult, error) {
+	if !volumeNameRE.MatchString(name) {
+		return proto.DockerCreateResult{}, errors.New("invalid network name")
+	}
+	if driver == "" {
+		driver = "bridge"
+	}
+	if !driverRE.MatchString(driver) {
+		return proto.DockerCreateResult{}, errors.New("invalid network driver")
+	}
+	req := map[string]any{"Name": name, "Driver": driver, "CheckDuplicate": true}
+	if subnet != "" {
+		if _, _, err := net.ParseCIDR(subnet); err != nil {
+			return proto.DockerCreateResult{}, errors.New("invalid subnet")
+		}
+		req["IPAM"] = map[string]any{"Config": []map[string]string{{"Subnet": subnet}}}
+	}
+	payload, _ := json.Marshal(req)
+	d := newDockerAPI()
+	body, _, err := d.doBody(ctx, http.MethodPost, "/networks/create", nil, payload)
+	if err != nil {
+		return proto.DockerCreateResult{}, err
+	}
+	var raw struct {
+		ID      string `json:"Id"`
+		Warning string `json:"Warning"`
+	}
+	_ = json.Unmarshal(body, &raw)
+	return proto.DockerCreateResult{ID: raw.ID, Warning: raw.Warning}, nil
+}
+
+func dockerNetworkRemove(ctx context.Context, id string) (proto.DockerActionResult, error) {
+	if !containerRefRE.MatchString(id) {
+		return proto.DockerActionResult{}, errors.New("invalid network id")
+	}
+	d := newDockerAPI()
+	_, _, err := d.do(ctx, http.MethodDelete, "/networks/"+url.PathEscape(id), nil)
+	if err != nil {
+		return proto.DockerActionResult{}, err
+	}
+	return proto.DockerActionResult{OK: true, Message: "network removed"}, nil
 }

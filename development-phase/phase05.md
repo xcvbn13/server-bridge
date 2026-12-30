@@ -1,6 +1,6 @@
 # Phase 05 — Docker Resources (Image, Volume, Network)
 
-**Status:** Planned
+**Status:** Implemented
 **Dependency:** phase04
 **Tujuan:** melengkapi manajemen resource Docker selain container.
 

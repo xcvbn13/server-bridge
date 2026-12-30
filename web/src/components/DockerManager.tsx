@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
 import { bytes } from '../deviceFormat'
 import Icon from './Icons'
+import DockerResources from './DockerResources'
 
 type DockerOverview = {
   available: boolean
@@ -122,6 +123,7 @@ export default function DockerManager({ deviceId, online, canManage }: { deviceI
   const [refreshKey, setRefreshKey] = useState(0)
   const [pendingAction, setPendingAction] = useState('')
   const [actionMsg, setActionMsg] = useState('')
+  const [subTab, setSubTab] = useState<'containers' | 'images' | 'volumes' | 'networks'>('containers')
 
   const loadContainers = useCallback(async () => {
     if (!online) return
@@ -262,6 +264,29 @@ export default function DockerManager({ deviceId, online, canManage }: { deviceI
         <button type="button" className="ghost" onClick={() => setRefreshKey((v) => v + 1)} disabled={loading}>Refresh</button>
       </div>
 
+      <div className="tabs detail-tabs docker-subtabs" role="tablist" aria-label="Docker resources">
+        {([
+          ['containers', 'Containers'],
+          ['images', 'Images'],
+          ['volumes', 'Volumes'],
+          ['networks', 'Networks'],
+        ] as const).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={subTab === key}
+            className={subTab === key ? 'tab active' : 'tab'}
+            onClick={() => setSubTab(key)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {subTab !== 'containers' ? (
+        <DockerResources kind={subTab} deviceId={deviceId} online={online} canManage={canManage} />
+      ) : (
       <div className="service-layout">
         <section className="card service-list-card">
           <div className="service-head">
@@ -424,6 +449,7 @@ export default function DockerManager({ deviceId, online, canManage }: { deviceI
           )}
         </section>
       </div>
+      )}
     </>
   )
 }

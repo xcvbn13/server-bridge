@@ -110,3 +110,83 @@ func TestDockerAPIWithFakeServer(t *testing.T) {
 		t.Fatal("unsupported action should fail")
 	}
 }
+
+func TestDockerResourcesFakeServer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/images/json":
+			_, _ = w.Write([]byte(`[{"Id":"sha256:abc","RepoTags":["nginx:latest"],"Size":123,"Created":1700000000}]`))
+		case r.URL.Path == "/images/sha256:abc/json":
+			_, _ = w.Write([]byte(`{"Id":"sha256:abc","Architecture":"arm64","Os":"linux","Size":123,"Config":{"Labels":{"API_KEY":"secret","role":"web"}},"RootFS":{"Layers":["l1","l2"]}}`))
+		case r.URL.Path == "/images/sha256:abc" && r.Method == http.MethodDelete:
+			_, _ = w.Write([]byte(`[]`))
+		case r.URL.Path == "/volumes" && r.Method == http.MethodGet:
+			_, _ = w.Write([]byte(`{"Volumes":[{"Name":"data","Driver":"local","Mountpoint":"/var/lib/docker/volumes/data/_data"}]}`))
+		case r.URL.Path == "/volumes/data" && r.Method == http.MethodGet:
+			_, _ = w.Write([]byte(`{"Name":"data","Driver":"local","Mountpoint":"/mnt"}`))
+		case r.URL.Path == "/volumes/create" && r.Method == http.MethodPost:
+			_, _ = w.Write([]byte(`{"Name":"newvol","Driver":"local"}`))
+		case r.URL.Path == "/volumes/newvol" && r.Method == http.MethodDelete:
+			w.WriteHeader(http.StatusNoContent)
+		case r.URL.Path == "/networks" && r.Method == http.MethodGet:
+			_, _ = w.Write([]byte(`[{"Id":"n1","Name":"bridge","Driver":"bridge","Scope":"local","IPAM":{"Config":[{"Subnet":"172.17.0.0/16"}]},"Containers":{"c1":{"Name":"/web"}}}]`))
+		case r.URL.Path == "/networks/n1" && r.Method == http.MethodGet:
+			_, _ = w.Write([]byte(`{"Id":"n1","Name":"bridge","Driver":"bridge","Scope":"local"}`))
+		case r.URL.Path == "/networks/create" && r.Method == http.MethodPost:
+			_, _ = w.Write([]byte(`{"Id":"n2","Warning":""}`))
+		case r.URL.Path == "/networks/n2" && r.Method == http.MethodDelete:
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("DOCKER_HOST", srv.URL)
+	ctx := t.Context()
+
+	imgs, err := dockerImages(ctx)
+	if err != nil || len(imgs.Images) != 1 || imgs.Images[0].ID != "sha256:abc" {
+		t.Fatalf("images = %+v err=%v", imgs, err)
+	}
+	ii, err := dockerImageInspect(ctx, "sha256:abc")
+	if err != nil || ii.Architecture != "arm64" || ii.LayerCount != 2 || ii.Labels["API_KEY"] != "<redacted>" || ii.Labels["role"] != "web" {
+		t.Fatalf("image inspect = %+v err=%v", ii, err)
+	}
+	if _, err := dockerImageRemove(ctx, "sha256:abc"); err != nil {
+		t.Fatal(err)
+	}
+
+	vols, err := dockerVolumes(ctx)
+	if err != nil || len(vols.Volumes) != 1 || vols.Volumes[0].Name != "data" {
+		t.Fatalf("volumes = %+v err=%v", vols, err)
+	}
+	if v, err := dockerVolumeInspect(ctx, "data"); err != nil || v.Mountpoint != "/mnt" {
+		t.Fatalf("volume inspect = %+v err=%v", v, err)
+	}
+	if res, err := dockerVolumeCreate(ctx, "newvol", ""); err != nil || res.ID != "newvol" {
+		t.Fatalf("volume create = %+v err=%v", res, err)
+	}
+	if _, err := dockerVolumeRemove(ctx, "newvol"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dockerVolumeCreate(ctx, "../bad", ""); err == nil {
+		t.Fatal("invalid volume name should fail")
+	}
+
+	nets, err := dockerNetworks(ctx)
+	if err != nil || len(nets.Networks) != 1 || nets.Networks[0].Subnets[0] != "172.17.0.0/16" || nets.Networks[0].Containers[0] != "web" {
+		t.Fatalf("networks = %+v err=%v", nets, err)
+	}
+	if n, err := dockerNetworkInspect(ctx, "n1"); err != nil || n.Name != "bridge" {
+		t.Fatalf("network inspect = %+v err=%v", n, err)
+	}
+	if res, err := dockerNetworkCreate(ctx, "backend", "bridge", "10.1.0.0/24"); err != nil || res.ID != "n2" {
+		t.Fatalf("network create = %+v err=%v", res, err)
+	}
+	if _, err := dockerNetworkCreate(ctx, "bad", "bridge", "not-a-cidr"); err == nil {
+		t.Fatal("invalid subnet should fail")
+	}
+	if _, err := dockerNetworkRemove(ctx, "n2"); err != nil {
+		t.Fatal(err)
+	}
+}

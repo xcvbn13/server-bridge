@@ -116,6 +116,79 @@ func dispatchManage(req proto.ManageRequest) proto.ManageResponse {
 		if err == nil {
 			data, err = dockerContainerAction(ctx, args.Container, args.Action)
 		}
+	case "docker.images.list":
+		data, err = dockerImages(ctx)
+	case "docker.images.inspect":
+		var args struct {
+			Image string `json:"image"`
+		}
+		err = decodeManageArgs(req.Args, &args)
+		if err == nil {
+			data, err = dockerImageInspect(ctx, args.Image)
+		}
+	case "docker.images.remove":
+		var args struct {
+			Image string `json:"image"`
+		}
+		err = decodeManageArgs(req.Args, &args)
+		if err == nil {
+			data, err = dockerImageRemove(ctx, args.Image)
+		}
+	case "docker.volumes.list":
+		data, err = dockerVolumes(ctx)
+	case "docker.volumes.inspect":
+		var args struct {
+			Volume string `json:"volume"`
+		}
+		err = decodeManageArgs(req.Args, &args)
+		if err == nil {
+			data, err = dockerVolumeInspect(ctx, args.Volume)
+		}
+	case "docker.volumes.create":
+		var args struct {
+			Name   string `json:"name"`
+			Driver string `json:"driver"`
+		}
+		err = decodeManageArgs(req.Args, &args)
+		if err == nil {
+			data, err = dockerVolumeCreate(ctx, args.Name, args.Driver)
+		}
+	case "docker.volumes.remove":
+		var args struct {
+			Volume string `json:"volume"`
+		}
+		err = decodeManageArgs(req.Args, &args)
+		if err == nil {
+			data, err = dockerVolumeRemove(ctx, args.Volume)
+		}
+	case "docker.networks.list":
+		data, err = dockerNetworks(ctx)
+	case "docker.networks.inspect":
+		var args struct {
+			Network string `json:"network"`
+		}
+		err = decodeManageArgs(req.Args, &args)
+		if err == nil {
+			data, err = dockerNetworkInspect(ctx, args.Network)
+		}
+	case "docker.networks.create":
+		var args struct {
+			Name   string `json:"name"`
+			Driver string `json:"driver"`
+			Subnet string `json:"subnet"`
+		}
+		err = decodeManageArgs(req.Args, &args)
+		if err == nil {
+			data, err = dockerNetworkCreate(ctx, args.Name, args.Driver, args.Subnet)
+		}
+	case "docker.networks.remove":
+		var args struct {
+			Network string `json:"network"`
+		}
+		err = decodeManageArgs(req.Args, &args)
+		if err == nil {
+			data, err = dockerNetworkRemove(ctx, args.Network)
+		}
 	default:
 		err = errors.New("unknown management operation")
 	}
