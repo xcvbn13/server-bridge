@@ -1,7 +1,7 @@
 # Roadmap
 
 Decisions are locked here so implementation never needs to stop and ask.
-Status: **v0.5 Agent auto-update complete** — WebRTC primary with VNC fallback, TURN relay, and hash-verified agent self-update.
+Status: **v0.5.3 Phase 2 capture stability** — WebRTC primary with VNC fallback, TURN relay, hash-verified agent self-update, and stabilized Pi capture.
 
 ## Done
 
@@ -27,6 +27,9 @@ Status: **v0.5 Agent auto-update complete** — WebRTC primary with VNC fallback
   the server's embedded `SHA256SUMS` after connecting, download the matching
   architecture binary, verify it, atomically replace `/usr/local/bin/server-bridge`,
   and exec the new binary without touching enrollment config.
+- **P9 Capture performance** — wall-clock RTP timestamps across capture restarts,
+  no capture restarts on backlog/feedback, paced keyframe bursts, larger NACK
+  buffer, four x264 threads, and browser jitter-buffer/clipboard tuning.
 
 ## Network optimization
 
