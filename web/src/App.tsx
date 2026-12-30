@@ -5,6 +5,7 @@ import Login from './pages/Login'
 import Users from './pages/Users'
 import Devices from './pages/Devices'
 import DeviceView from './pages/DeviceView'
+import DeviceDetail from './pages/DeviceDetail'
 import Groups from './pages/Groups'
 import GroupView from './pages/GroupView'
 import Terminal from './pages/Terminal'
@@ -36,6 +37,7 @@ export default function App() {
       <Route path="/groups" element={guard(<Groups user={user!} onLogout={() => setUser(null)} />)} />
       <Route path="/groups/:id" element={guard(<GroupView user={user!} onLogout={() => setUser(null)} />)} />
       <Route path="/devices/:id" element={guard(<DeviceView />)} />
+      <Route path="/devices/:id/details" element={guard(<DeviceDetail user={user!} onLogout={() => setUser(null)} />)} />
       <Route path="/devices/:id/terminal" element={guard(<Terminal />)} />
       <Route path="/devices/:id/files" element={guard(<Files />)} />
       <Route path="*" element={<Navigate to="/" replace />} />
