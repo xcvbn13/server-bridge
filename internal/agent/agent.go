@@ -287,6 +287,8 @@ func handleStream(stream net.Conn, s settings) {
 		writeJSONLine(stream, collectMetrics())
 	case "manage":
 		serveManage(stream, br)
+	case "logs":
+		serveLogStream(stream, br)
 	case "webrtc":
 		runWebRTC(stream, br, s.Capture, h.SessionID)
 	}

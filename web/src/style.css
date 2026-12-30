@@ -1005,3 +1005,11 @@ button.copy { white-space: nowrap; align-self: stretch; }
   .log-line.log-line-full { grid-template-columns: 1fr; gap: 2px; }
   .log-line-full .log-copy { justify-self: start; }
 }
+
+
+.log-head-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.log-meta { align-items: center; flex-wrap: wrap; }
+.log-live-status { color: var(--ok); }
+.log-live-status.reconnecting { color: var(--warn); }
+.log-live-status.connecting { color: var(--muted); }
+.log-pause { min-height: 28px; padding: 2px 8px; font-size: 11px; }

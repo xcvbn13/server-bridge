@@ -14,7 +14,7 @@ halaman detail perangkat.
 | [phase05](phase05.md) | Docker Resources (Image, Volume, Network) | Implemented |
 | [phase06](phase06.md) | Docker Compose Management | Implemented |
 | [phase07](phase07.md) | Log Explorer Core | Implemented |
-| [phase08](phase08.md) | Log Explorer Live Streaming & Hardening | Planned |
+| [phase08](phase08.md) | Log Explorer Live Streaming & Hardening | Implemented |
 
 ## Prinsip
 

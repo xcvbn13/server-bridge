@@ -30,12 +30,18 @@ type Config struct {
 	TURNCredentialTTL time.Duration
 	WebRTCForceTurn   bool
 	WebRTCForceVNC    bool
+	ManagementModules bool
 }
 
 const defaultVersion = "v0.6.0"
 
 func loadConfig() Config {
 	turnTTL := envInt("TURN_TTL", 600)
+	managementModules := envBool("MANAGEMENT_MODULES", true)
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("MANAGEMENT_MODULES"))) {
+	case "off", "no", "disabled":
+		managementModules = false
+	}
 	if turnTTL < 60 {
 		turnTTL = 60
 	}
@@ -55,6 +61,7 @@ func loadConfig() Config {
 		TURNCredentialTTL: time.Duration(turnTTL) * time.Second,
 		WebRTCForceTurn:   envBool("WEBRTC_FORCE_TURN", false),
 		WebRTCForceVNC:    envBool("WEBRTC_FORCE_VNC", false),
+		ManagementModules: managementModules,
 	}
 }
 
@@ -66,6 +73,7 @@ type Server struct {
 	webrtcRate  *rateLimiter
 	clipRate    *rateLimiter
 	serviceRate *rateLimiter
+	dockerRate  *rateLimiter
 	limitOnce   sync.Once
 }
 
@@ -90,6 +98,7 @@ func Run() {
 		webrtcRate:  newRateLimiter(webrtcTicketRate, webrtcTicketBurst),
 		clipRate:    newRateLimiter(10, 20),
 		serviceRate: newRateLimiter(10.0/60.0, 10),
+		dockerRate:  newRateLimiter(20.0/60.0, 10),
 	}
 	if err := s.seedAdmin(ctx); err != nil {
 		log.Fatalf("seed admin: %v", err)
@@ -169,6 +178,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/devices/{id}/docker/compose/{project}/logs", s.requireUser(s.handleDockerComposeLogs))
 	mux.HandleFunc("POST /api/devices/{id}/docker/compose/{project}/action", s.requireUser(s.handleDockerComposeAction))
 	mux.HandleFunc("GET /api/devices/{id}/logs", s.requireUser(s.handleLogsQuery))
+	mux.HandleFunc("GET /api/devices/{id}/logs/stream", s.requireUser(s.handleLogsStream))
 	mux.HandleFunc("POST /api/devices/{id}/webrtc/session", s.requireUser(s.handleWebRTCSession))
 	mux.HandleFunc("GET /api/devices/{id}/webrtc", s.requireUser(s.handleWebRTC))
 	mux.HandleFunc("GET /api/devices/{id}/{kind}", s.requireUser(s.handleStream))

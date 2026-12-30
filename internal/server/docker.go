@@ -52,6 +52,10 @@ func (s *Server) handleDockerStats(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDockerAction(w http.ResponseWriter, r *http.Request) {
+	if !s.allowDockerAction(r, r.PathValue("id")) {
+		writeError(w, http.StatusTooManyRequests, "docker action rate limit exceeded")
+		return
+	}
 	var body struct {
 		Action string `json:"action"`
 	}

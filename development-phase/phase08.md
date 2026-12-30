@@ -1,6 +1,6 @@
 # Phase 08 — Log Explorer Live Streaming & Hardening
 
-**Status:** Planned
+**Status:** Implemented (capability handshake flags deferred; UI detects availability via endpoint errors)
 **Dependency:** phase07
 **Tujuan:** menambah live log streaming via WebSocket dan menyelesaikan
 hardening/rollout seluruh modul manajemen.

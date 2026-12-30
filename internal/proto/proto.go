@@ -401,3 +401,10 @@ type LogQueryResult struct {
 	Entries    []LogEntry `json:"entries"`
 	NextCursor string     `json:"next_cursor,omitempty"`
 }
+
+type LogStreamRequest struct {
+	Source string `json:"source"`
+	Level  string `json:"level,omitempty"`
+	Q      string `json:"q,omitempty"`
+	Cursor string `json:"cursor,omitempty"`
+}

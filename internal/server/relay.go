@@ -438,6 +438,9 @@ func (s *Server) ensureLimiters() {
 		if s.serviceRate == nil {
 			s.serviceRate = newRateLimiter(10.0/60.0, 10)
 		}
+		if s.dockerRate == nil {
+			s.dockerRate = newRateLimiter(20.0/60.0, 10)
+		}
 	})
 }
 

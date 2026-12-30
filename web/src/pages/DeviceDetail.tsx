@@ -27,7 +27,7 @@ const plannedModules = [
   },
   {
     icon: 'logs',
-    phase: 'Phase 07',
+    phase: 'Phase 07–08',
     status: 'Available',
     title: 'Log Explorer',
     description: 'Cari dan pantau log sistem maupun aplikasi secara terpusat.',

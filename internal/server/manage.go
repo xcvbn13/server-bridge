@@ -33,6 +33,10 @@ func (s *Server) authorizeManageDevice(w http.ResponseWriter, r *http.Request) (
 // manageCall opens a management stream, sends one structured request, and
 // returns the decoded data payload. On failure it writes the HTTP error.
 func (s *Server) manageCall(w http.ResponseWriter, r *http.Request, op string, args any, mutate bool, audit string) (json.RawMessage, bool) {
+	if !s.cfg.ManagementModules {
+		writeError(w, http.StatusServiceUnavailable, "management modules disabled")
+		return nil, false
+	}
 	var (
 		u      User
 		device Device
@@ -143,6 +147,12 @@ func (s *Server) handleServiceLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeManageData(w, data)
+}
+
+func (s *Server) allowDockerAction(r *http.Request, deviceID string) bool {
+	s.ensureLimiters()
+	u, _ := userFrom(r.Context())
+	return s.dockerRate.allow("docker:" + u.ID + ":" + deviceID)
 }
 
 func (s *Server) allowServiceAction(r *http.Request, deviceID string) bool {
