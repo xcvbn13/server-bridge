@@ -190,3 +190,17 @@ func TestDockerResourcesFakeServer(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestGuessLogLevelAvoidsMessageSubstring(t *testing.T) {
+	cases := map[string]string{
+		"2026-12-30T23:20:41Z INFO logger=plugins flag evaluation failed ErrorCode=STATIC": "INFO",
+		"level=error msg=boom":          "ERROR",
+		`{"level":"warn","msg":"slow"}`: "WARN",
+		"ERROR failed to connect":       "ERROR",
+	}
+	for line, want := range cases {
+		if got := guessLogLevel(line); got != want {
+			t.Fatalf("guessLogLevel(%q) = %q, want %q", line, got, want)
+		}
+	}
+}

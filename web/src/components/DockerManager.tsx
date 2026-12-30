@@ -4,6 +4,7 @@ import { bytes } from '../deviceFormat'
 import Icon from './Icons'
 import DockerResources from './DockerResources'
 import DockerCompose from './DockerCompose'
+import { logTime, logLevelClass } from '../logFormat'
 
 type DockerOverview = {
   available: boolean
@@ -101,12 +102,6 @@ function stateClass(state?: string) {
   return 'pill off'
 }
 
-function logTime(ts?: string) {
-  if (!ts) return '—'
-  const d = new Date(ts)
-  if (Number.isNaN(d.getTime())) return ts
-  return d.toLocaleString()
-}
 
 
 export default function DockerManager({ deviceId, online, canManage }: { deviceId: string; online: boolean; canManage: boolean }) {
@@ -289,7 +284,7 @@ export default function DockerManager({ deviceId, online, canManage }: { deviceI
       {subTab === 'compose' ? (
         <DockerCompose deviceId={deviceId} online={online} canManage={canManage} />
       ) : subTab !== 'containers' ? (
-        <DockerResources kind={subTab} deviceId={deviceId} online={online} canManage={canManage} />
+        <DockerResources key={subTab} kind={subTab} deviceId={deviceId} online={online} canManage={canManage} />
       ) : (
       <div className="service-layout">
         <section className="card service-list-card">
@@ -441,7 +436,7 @@ export default function DockerManager({ deviceId, online, canManage }: { deviceI
                   {logs.map((entry, idx) => (
                     <div key={`${entry.timestamp || idx}-${idx}`} className="log-line">
                       <span className="log-time">{logTime(entry.timestamp)}</span>
-                      <span className={`log-level ${entry.level.toLowerCase()}`}>{entry.level}</span>
+                      <span className={`log-level ${logLevelClass(entry.level)}`}>{entry.level}</span>
                       <span className="log-message">{entry.message}</span>
                     </div>
                   ))}

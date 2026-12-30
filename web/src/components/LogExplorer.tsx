@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { api } from '../api'
 import Icon from './Icons'
+import { logTime, logLevelClass } from '../logFormat'
 
 type LogEntry = {
   timestamp?: string
@@ -18,12 +19,6 @@ type TimeRange = '15m' | '1h' | '6h' | '24h' | '7d' | 'all'
 const LIMIT = 200
 const MAX_LIVE_ENTRIES = 1000
 
-function logTime(ts?: string) {
-  if (!ts) return '—'
-  const d = new Date(ts)
-  if (Number.isNaN(d.getTime())) return ts
-  return d.toLocaleString()
-}
 
 function sinceForRange(range: TimeRange) {
   const spans: Record<Exclude<TimeRange, 'all'>, number> = {
@@ -345,7 +340,7 @@ export default function LogExplorer({ deviceId, online }: { deviceId: string; on
           {entries.map((entry, idx) => (
             <div key={`${entry.timestamp || idx}-${idx}`} className="log-line log-line-full">
               <span className="log-time">{logTime(entry.timestamp)}</span>
-              <span className={`log-level ${entry.level.toLowerCase()}`}>{entry.level}</span>
+              <span className={`log-level ${logLevelClass(entry.level)}`}>{entry.level}</span>
               <span className="log-source">{entry.source || source}{entryMeta(entry) ? ` · ${entryMeta(entry)}` : ''}</span>
               <span className="log-message">{entry.message}</span>
               <button type="button" className="ghost log-copy" onClick={() => copyEntry(entry, idx)}>

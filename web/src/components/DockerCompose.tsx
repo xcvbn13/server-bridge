@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
 import Icon from './Icons'
+import { logTime, logLevelClass } from '../logFormat'
 
 type ComposeContainer = {
   id: string
@@ -37,12 +38,6 @@ function stateClass(state?: string) {
   return 'pill off'
 }
 
-function logTime(ts?: string) {
-  if (!ts) return '—'
-  const d = new Date(ts)
-  if (Number.isNaN(d.getTime())) return ts
-  return d.toLocaleString()
-}
 
 export default function DockerCompose({ deviceId, online, canManage }: { deviceId: string; online: boolean; canManage: boolean }) {
   const [projects, setProjects] = useState<ComposeProject[]>([])
@@ -282,7 +277,7 @@ export default function DockerCompose({ deviceId, online, canManage }: { deviceI
                 {logs.map((entry, idx) => (
                   <div key={`${entry.timestamp || idx}-${idx}`} className="log-line">
                     <span className="log-time">{logTime(entry.timestamp)}</span>
-                    <span className={`log-level ${entry.level.toLowerCase()}`}>{entry.level}</span>
+                    <span className={`log-level ${logLevelClass(entry.level)}`}>{entry.level}</span>
                     <span className="log-message">{entry.container ? `[${entry.container}] ` : ''}{entry.message}</span>
                   </div>
                 ))}

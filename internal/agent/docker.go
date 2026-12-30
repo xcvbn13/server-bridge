@@ -404,16 +404,36 @@ func splitDockerLogTimestamp(line string) (string, string, bool) {
 }
 
 func guessLogLevel(line string) string {
-	upper := strings.ToUpper(strings.TrimSpace(line))
-	for _, marker := range []string{"ERROR", "FATAL", "CRITICAL"} {
-		if strings.Contains(upper, marker) {
+	lower := strings.ToLower(strings.TrimSpace(line))
+	for _, marker := range []string{"error", "fatal", "panic", "critical"} {
+		if hasLogLevelMarker(lower, marker) {
 			return "ERROR"
 		}
 	}
-	if strings.Contains(upper, "WARN") {
-		return "WARN"
+	for _, marker := range []string{"warn", "warning"} {
+		if hasLogLevelMarker(lower, marker) {
+			return "WARN"
+		}
 	}
 	return "INFO"
+}
+
+func hasLogLevelMarker(lower, marker string) bool {
+	if strings.HasPrefix(lower, marker+" ") || strings.HasPrefix(lower, "["+marker+"]") {
+		return true
+	}
+	for _, pattern := range []string{
+		"level=" + marker,
+		`level="` + marker + `"`,
+		`level":"` + marker + `"`,
+		"level: " + marker,
+		"[" + marker + "]",
+	} {
+		if strings.Contains(lower, pattern) {
+			return true
+		}
+	}
+	return false
 }
 
 func dockerStats(ctx context.Context, ref string) (proto.DockerStats, error) {

@@ -8,33 +8,6 @@ import ServiceManager from '../components/ServiceManager'
 import DockerManager from '../components/DockerManager'
 import LogExplorer from '../components/LogExplorer'
 
-const plannedModules = [
-  {
-    icon: 'server',
-    phase: 'Phase 02',
-    status: 'Available',
-    title: 'Service Manager',
-    description: 'Kelola service Linux tanpa masuk terminal.',
-    items: ['List dan status systemd service', 'Start, stop, restart', 'Enable / disable', 'Journal logs, restart policy, dependency'],
-  },
-  {
-    icon: 'box',
-    phase: 'Phase 04–06',
-    status: 'Available',
-    title: 'Docker Management',
-    description: 'Kelola container, image, volume, network, dan Compose dari browser.',
-    items: ['Lifecycle container dan logs', 'Inspect dan resource usage', 'Image, volume, network', 'Docker Compose management'],
-  },
-  {
-    icon: 'logs',
-    phase: 'Phase 07–08',
-    status: 'Available',
-    title: 'Log Explorer',
-    description: 'Cari dan pantau log sistem maupun aplikasi secara terpusat.',
-    items: ['System, app, Docker, Nginx logs', 'Filter level dan keyword', 'Range waktu dan pagination', 'Live streaming via WebSocket'],
-  },
-]
-
 export default function DeviceDetail({ user, onLogout }: { user: User; onLogout: () => void }) {
   const { id } = useParams()
   const nav = useNavigate()
@@ -230,28 +203,6 @@ export default function DeviceDetail({ user, onLogout }: { user: User; onLogout:
                 </section>
               </div>
 
-              <div className="section-head">
-                <div>
-                  <h3>Management modules</h3>
-                  <p className="subtitle">Modul operasi perangkat dari browser.</p>
-                </div>
-              </div>
-              <div className="module-grid">
-                {plannedModules.map((m) => (
-                  <article key={m.title} className="card module-card">
-                    <div className="module-head">
-                      <span className="module-icon"><Icon name={m.icon} size={18} /></span>
-                      <span className={m.status === 'Available' ? 'pill on' : 'pill off'}>{m.status}</span>
-                    </div>
-                    <h3>{m.title}</h3>
-                    <p>{m.description}</p>
-                    <ul className="module-list">
-                      {m.items.map((item) => <li key={item}>{item}</li>)}
-                    </ul>
-                    <span className="module-phase">{m.phase}</span>
-                  </article>
-                ))}
-              </div>
             </>
           )}
 

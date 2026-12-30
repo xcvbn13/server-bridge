@@ -33,7 +33,7 @@ type Config struct {
 	ManagementModules bool
 }
 
-const defaultVersion = "v0.6.0"
+const defaultVersion = "v0.7.0"
 
 func loadConfig() Config {
 	turnTTL := envInt("TURN_TTL", 600)

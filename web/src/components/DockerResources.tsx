@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { api } from '../api'
 import { bytes } from '../deviceFormat'
 import Icon from './Icons'
@@ -43,19 +43,22 @@ type DockerNetwork = {
 }
 
 function keyOf(kind: Kind, item: any) {
-  return kind === 'volumes' ? item.name : item.id
+  return kind === 'volumes' ? item?.name || '' : item?.id || ''
 }
 
 function titleOf(kind: Kind, item: any) {
-  if (kind === 'images') return item.repo_tags?.[0] || item.id.replace(/^sha256:/, '').slice(0, 12)
-  if (kind === 'volumes') return item.name
-  return item.name
+  if (kind === 'images') return item?.repo_tags?.[0] || (item?.id || '').replace(/^sha256:/, '').slice(0, 12) || '—'
+  if (kind === 'volumes') return item?.name || '—'
+  return item?.name || '—'
 }
 
 function subOf(kind: Kind, item: any) {
-  if (kind === 'images') return `${bytes(item.size)} · ${new Date(item.created * 1000).toLocaleDateString()}`
-  if (kind === 'volumes') return item.driver
-  return `${item.driver}${item.scope ? ` · ${item.scope}` : ''}`
+  if (kind === 'images') {
+    const created = item?.created ? new Date(item.created * 1000).toLocaleDateString() : '—'
+    return `${bytes(item?.size || 0)} · ${created}`
+  }
+  if (kind === 'volumes') return item?.driver || '—'
+  return `${item?.driver || '—'}${item?.scope ? ` · ${item.scope}` : ''}`
 }
 
 export default function DockerResources({ kind, deviceId, online, canManage }: { kind: Kind; deviceId: string; online: boolean; canManage: boolean }) {
@@ -72,6 +75,7 @@ export default function DockerResources({ kind, deviceId, online, canManage }: {
   const [name, setName] = useState('')
   const [driver, setDriver] = useState('')
   const [subnet, setSubnet] = useState('')
+  const requestRef = useRef(0)
 
   const base = `/api/devices/${deviceId}/docker/${kind}`
   const listKey = kind === 'images' ? 'images' : kind === 'volumes' ? 'volumes' : 'networks'
@@ -79,25 +83,29 @@ export default function DockerResources({ kind, deviceId, online, canManage }: {
 
   const load = useCallback(async () => {
     if (!online) return
+    const req = ++requestRef.current
     setLoading(true)
     setErr('')
     try {
       const data = await api<Record<string, any[]>>(base)
+      if (req !== requestRef.current) return
       const list = data[listKey] || []
       setItems(list)
       const id = (item: any) => keyOf(kind, item)
       setSelected((cur) => (cur && list.some((i) => id(i) === cur) ? cur : list[0] ? id(list[0]) : ''))
     } catch (e) {
+      if (req !== requestRef.current) return
       setErr((e as Error).message)
       setItems([])
       setSelected('')
     } finally {
-      setLoading(false)
+      if (req === requestRef.current) setLoading(false)
     }
   }, [base, listKey, kind, online])
 
   useEffect(() => {
     load()
+    return () => { requestRef.current++ }
   }, [load, refreshKey])
 
   useEffect(() => {
@@ -181,6 +189,7 @@ export default function DockerResources({ kind, deviceId, online, canManage }: {
   }
 
   return (
+    <div className="resource-pane">
     <div className="service-layout">
       <section className="card service-list-card">
         <div className="service-head">
@@ -327,6 +336,13 @@ export default function DockerResources({ kind, deviceId, online, canManage }: {
           <p className="muted service-empty">{err || 'Detail tidak tersedia.'}</p>
         )}
       </section>
+    </div>
+    {(loading || detailLoading) && (
+      <div className="resource-loading-overlay" role="status" aria-live="polite">
+        <span className="spinner" aria-hidden="true" />
+        <span>{loading ? `Memuat ${label.toLowerCase()}…` : 'Memuat detail…'}</span>
+      </div>
+    )}
     </div>
   )
 }

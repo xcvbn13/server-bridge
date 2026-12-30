@@ -63,7 +63,7 @@ export default function Terminal() {
       cols: 80,
       rows: 24,
       theme: TERM_THEME,
-      fontSize: touch ? 12 : 14,
+      fontSize: touch ? 13 : 14,
       fontFamily: TERM_FONT,
       fontWeight: 'normal',
       fontWeightBold: 'bold',
