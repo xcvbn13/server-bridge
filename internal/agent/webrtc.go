@@ -775,14 +775,17 @@ func wfRecorderArgsMode(settings webRTCSettings, codec string, port int, damageO
 }
 
 func startX11Capture(track *webrtc.TrackLocalStaticRTP, settings webRTCSettings, codec string, state *rtpContinuity, onFirstFrame func(), notify func(string)) (*captureProcess, error) {
-	if _, err := exec.LookPath("ffmpeg"); err != nil {
-		return nil, fmt.Errorf("ffmpeg not installed")
-	}
 	display, auth := discoverX11()
 	if display == "" {
 		return nil, fmt.Errorf("X11 display not found")
 	}
 	env := x11Env(display, auth)
+	if proc, ok := tryNativeCapture("x11", track, settings, codec, state, notify, env); ok {
+		return proc, nil
+	}
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		return nil, fmt.Errorf("ffmpeg not installed")
+	}
 	size := x11Size(env)
 	return startRTPCapture(track, codec, settings.FPS, state, onFirstFrame, func(port int) *exec.Cmd {
 		args := []string{"-loglevel", "error", "-f", "x11grab"}
@@ -803,6 +806,11 @@ func startX11Capture(track *webrtc.TrackLocalStaticRTP, settings webRTCSettings,
 
 func startWaylandCapture(track *webrtc.TrackLocalStaticRTP, settings webRTCSettings, codec string, state *rtpContinuity, damageOnly bool, onFirstFrame func(), notify func(string)) (*captureProcess, error) {
 	env := discoverWaylandEnv()
+	if proc, ok := tryNativeCapture("wayland", track, settings, codec, state, notify, env); ok {
+		// Native helper skips unchanged frames itself; no legacy wf-recorder
+		// damage-only restart is needed.
+		return proc, nil
+	}
 	if _, err := exec.LookPath("wf-recorder"); err == nil && env != nil {
 		return startRTPCapture(track, codec, settings.FPS, state, onFirstFrame, func(port int) *exec.Cmd {
 			cmd := exec.Command("wf-recorder", wfRecorderArgsMode(settings, codec, port, damageOnly)...)
@@ -877,6 +885,7 @@ func startRTPCapture(track *webrtc.TrackLocalStaticRTP, codec string, fps int, s
 type captureProcess struct {
 	*exec.Cmd
 	conn    *net.UDPConn
+	ipc     net.Conn
 	notify  func(string)
 	done    chan struct{}
 	mu      sync.Mutex
@@ -905,6 +914,9 @@ func (p *captureProcess) Kill() error {
 	p.mu.Unlock()
 	if p.conn != nil {
 		_ = p.conn.Close()
+	}
+	if p.ipc != nil {
+		_ = p.ipc.Close()
 	}
 	if p.Process == nil {
 		return nil

@@ -288,6 +288,31 @@ Available agent flags:
 The installer remembers the user who ran it through `SUDO_USER`, so terminal
 sessions normally run as that user instead of root.
 
+### Native capture helper (opt-in)
+
+For H.264 sessions on `amd64` and `arm64`, the agent embeds a Rust helper that
+captures Wayland via `zwlr_screencopy_manager_v1` or X11 via MIT-SHM, encodes
+with `libx264`, and streams framed H.264 directly over a local socket. This
+removes the `wf-recorder`/`ffmpeg` process, pipe, and UDP relay from the normal
+path. Identical frames are skipped and a keyframe is forced at least once per
+second.
+
+The helper is off by default. Enable it only on devices being tested:
+
+```bash
+sudo systemctl edit server-bridge-agent.service
+# Add under [Service]:
+# Environment=WEBRTC_CAPTURE_HELPER=1
+sudo systemctl restart server-bridge-agent
+```
+
+Set `WEBRTC_CAPTURE_HELPER=0` (or remove the override) as a kill switch. The
+agent logs why it fell back and uses the legacy `wf-recorder`/`ffmpeg` path when
+the helper is missing, cannot load `libx264`, lacks the compositor protocol or
+X11 SHM, or exits before its first frame. VP8/VP9 and `armv7` always use the
+legacy path. The helper is packaged inside the agent binary and updated by the
+existing hash-verified self-update; enrollment config stays untouched.
+
 ## Dashboard
 
 - **Devices** shows online state, last-seen time, hardware metrics, ownership,
@@ -344,6 +369,15 @@ Build the frontend:
 cd web
 npm install
 npm run build
+```
+
+Build the native capture helpers before endpoint binaries (the Docker stage
+builds both `amd64` and `arm64` on Debian bookworm):
+
+```bash
+docker buildx build --target capture-helper \
+  --file deploy/server.Dockerfile \
+  --output type=local,dest=internal/agent/helper .
 ```
 
 Build endpoint binaries:

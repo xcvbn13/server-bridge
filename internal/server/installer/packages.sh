@@ -58,6 +58,9 @@ capture_packages() {
 			state_add "pkg $pkg"
 		fi
 	done
+	if [ "$DRY" = 0 ] && ! ldconfig -p 2>/dev/null | grep -q 'libx264\.so'; then
+		warn "libx264 runtime not found; native WebRTC capture will use legacy fallback"
+	fi
 }
 
 # Stop every VNC backend before selecting one. Remove only units owned by this

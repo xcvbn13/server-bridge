@@ -30,6 +30,11 @@ Status: **v0.5.3 Phase 2 capture stability** — WebRTC primary with VNC fallbac
 - **P9 Capture performance** — wall-clock RTP timestamps across capture restarts,
   no capture restarts on backlog/feedback, paced keyframe bursts, larger NACK
   buffer, four x264 threads, and browser jitter-buffer/clipboard tuning.
+- **P10 Native capture helper (opt-in)** — Rust helper embedded in `amd64`/`arm64`
+  agents captures Wayland (`wlr-screencopy`) or X11 (MIT-SHM), converts BGRA to
+  I420, encodes H.264 with `libx264`, and streams framed Annex-B over an inherited
+  socket with no capture queue. Legacy `wf-recorder`/`ffmpeg` stays as the
+  fallback and `WEBRTC_CAPTURE_HELPER=1` enables the helper.
 
 ## Network optimization
 
@@ -44,7 +49,9 @@ Status: **v0.5.3 Phase 2 capture stability** — WebRTC primary with VNC fallbac
 
 ## Next, in order
 
-1. **Device management** — rename, delete, rotate secret/re-enroll. API + UI.
+1. **Native capture rollout** — measure latency/CPU on Wayland and X11 devices,
+   then decide whether to enable the helper by default; keep the legacy fallback.
+2. **Device management** — rename, delete, rotate secret/re-enroll. API + UI.
 2. **Terminal resize** — control frame for xterm cols/rows → PTY `TIOCSWINSZ`;
    configurable shell user.
 3. **Hardening** — rate-limit auth, WebSocket `Origin` allow-list, per-device

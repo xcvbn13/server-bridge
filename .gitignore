@@ -6,4 +6,7 @@ bin/
 deploy/.env
 internal/server/downloads/*
 !internal/server/downloads/.gitkeep
+internal/agent/helper/*
+!internal/agent/helper/.gitkeep
+capture-helper/target/
 deploy/turn/certs/*.pem

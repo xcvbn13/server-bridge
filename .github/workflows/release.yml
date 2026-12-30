@@ -15,6 +15,13 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: Build capture helpers
+        run: |
+          rm -rf internal/agent/helper && mkdir -p internal/agent/helper
+          docker buildx build --target capture-helper \
+            --file deploy/server.Dockerfile \
+            --output type=local,dest=internal/agent/helper .
+          ls -lh internal/agent/helper
       - name: Build binaries
         run: |
           mkdir -p dist
