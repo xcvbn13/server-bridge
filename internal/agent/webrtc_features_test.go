@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -36,7 +37,7 @@ func TestEncoderArgsSettings(t *testing.T) {
 		}
 	}
 	wf60 := strings.Join(wfRecorderArgsWith(webRTCSettings{Quality: 9, FPS: 60, Scale: 100}, "h264", 5004), " ")
-	for _, want := range []string{"-t -D -F fps=60 ", "-c libx264", "-p preset=superfast", "-p profile=baseline", "-p pix_fmt=yuv420p"} {
+	for _, want := range []string{"-t -D -F fps=60 ", "-c libx264", "-p preset=ultrafast", "-p threads=2", "-p profile=baseline", "-p pix_fmt=yuv420p"} {
 		if !strings.Contains(wf60, want) {
 			t.Errorf("h264 60fps wf-recorder args %q missing %q", wf60, want)
 		}
@@ -130,5 +131,14 @@ func TestHandleWebRTCInputClipboardAckAndGet(t *testing.T) {
 	}
 	if len(ch.sent) != 1 || !strings.Contains(ch.sent[0], `"ok":false`) {
 		t.Fatalf("failure ack = %v", ch.sent)
+	}
+
+	desktopClipboardReader = func() (string, error) { return "", errors.New("no clipboard tool") }
+	ch = &fakeChannel{}
+	if err := handleWebRTCInput(ch, []byte(`{"type":"clipboard-get","id":"get-2"}`)); err != nil {
+		t.Fatalf("clipboard-get failure returned error: %v", err)
+	}
+	if len(ch.sent) != 1 || !strings.Contains(ch.sent[0], `"id":"get-2"`) || !strings.Contains(ch.sent[0], `"ok":false`) {
+		t.Fatalf("get failure ack = %v", ch.sent)
 	}
 }

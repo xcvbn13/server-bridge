@@ -164,7 +164,7 @@ export default function DeviceView() {
     return true
   }
 
-  async function getRemoteClipboard(): Promise<string> {
+  async function getRemoteClipboard(allowHTTP = true): Promise<string> {
     const channel = inputRef.current
     if (channel?.readyState === 'open' && capabilitiesRef.current?.clipboard_get) {
       const id = `get-${++clipboardReqID.current}`
@@ -174,9 +174,10 @@ export default function DeviceView() {
         const message = await reply
         if (message?.ok && typeof message.text === 'string') return message.text
       } catch {
-        /* fall through to HTTP endpoint */
+        /* fall through to HTTP endpoint unless polling */
       }
     }
+    if (!allowHTTP) return ''
     try {
       const res = await api<{ text: string }>(`/api/devices/${id}/clipboard`)
       return res.text ?? ''
@@ -489,26 +490,57 @@ export default function DeviceView() {
 
   // Track the device clipboard so it is ready when the user explicitly copies
   // (Ctrl/Cmd+C or Copy remote). Selection alone never writes the host clipboard.
+  // WebRTC polls its data channel with backoff; VNC uses its clipboard event.
+  // Background polling never falls back to HTTP/yamux.
   useEffect(() => {
     if (!device?.online || !id) return
     let stopped = false
     let busy = false
+    let delay = 700
+    let timer = 0
+    const canPoll = () => {
+      const channel = inputRef.current
+      return channel?.readyState === 'open' && Boolean(capabilitiesRef.current?.clipboard_get)
+    }
+    const schedule = (ms: number) => {
+      window.clearTimeout(timer)
+      if (!stopped) timer = window.setTimeout(poll, ms)
+    }
     const poll = async () => {
-      if (busy || document.visibilityState === 'hidden') return
+      if (stopped) return
+      if (busy || document.visibilityState === 'hidden' || !canPoll()) {
+        delay = 700
+        schedule(2000)
+        return
+      }
       busy = true
+      let changed = false
       try {
-        const text = await getRemoteClipboard()
-        if (stopped || !text || text === lastRemoteClipboard.current) return
-        noteRemoteClipboard(text)
+        const text = await getRemoteClipboard(false)
+        if (!stopped && text && text !== lastRemoteClipboard.current) {
+          noteRemoteClipboard(text)
+          changed = true
+        }
       } finally {
         busy = false
       }
+      if (stopped) return
+      delay = changed ? 700 : Math.min(5000, Math.max(1400, delay * 2))
+      schedule(delay)
     }
-    void poll()
-    const timer = window.setInterval(poll, 700)
+    const wake = () => {
+      if (document.visibilityState === 'hidden' || !canPoll()) return
+      delay = 700
+      schedule(50)
+    }
+    document.addEventListener('visibilitychange', wake)
+    window.addEventListener('focus', wake)
+    schedule(700)
     return () => {
       stopped = true
-      window.clearInterval(timer)
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', wake)
+      window.removeEventListener('focus', wake)
     }
   }, [device?.online, id])
 

@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"testing"
+	"time"
 
 	"github.com/pion/rtp"
 	webrtcv4 "github.com/pion/webrtc/v4"
@@ -62,7 +63,7 @@ func TestWebRTCQuality(t *testing.T) {
 	for _, arg := range args {
 		joined += arg + " "
 	}
-	for _, want := range []string{"-c:v libx264 ", "-preset superfast ", "-tune zerolatency ", "-crf 16 ", "-maxrate 14500k ", "-bufsize 14500k ", "-x264-params repeat-headers=1 "} {
+	for _, want := range []string{"-c:v libx264 ", "-preset ultrafast ", "-threads 2 ", "-tune zerolatency ", "-crf 16 ", "-maxrate 14500k ", "-bufsize 14500k ", "-x264-params repeat-headers=1 "} {
 		if !contains(joined, want) {
 			t.Fatalf("h264 encoder args %q missing %q", joined, want)
 		}
@@ -72,7 +73,7 @@ func TestWebRTCQuality(t *testing.T) {
 	for _, arg := range wf {
 		joined += arg + " "
 	}
-	for _, want := range []string{"-t -D -F fps=60 ", "-c libx264 ", "-p profile=baseline ", "-p pix_fmt=yuv420p ", "-p crf=16 ", "-p b=14500k ", "-p maxrate=14500k ", "-p x264-params=repeat-headers=1 ", "-f rtp://127.0.0.1:5004 "} {
+	for _, want := range []string{"-t -D -F fps=60 ", "-c libx264 ", "-p preset=ultrafast ", "-p threads=2 ", "-p profile=baseline ", "-p pix_fmt=yuv420p ", "-p crf=16 ", "-p b=14500k ", "-p maxrate=14500k ", "-p x264-params=repeat-headers=1 ", "-f rtp://127.0.0.1:5004 "} {
 		if !contains(joined, want) {
 			t.Fatalf("wf-recorder args %q missing %q", joined, want)
 		}
@@ -175,6 +176,62 @@ func TestH264FragmentPayloads(t *testing.T) {
 	if got := h264FragmentPayloads("vp8", fu[:20], maxRTPPayload); len(got) != 1 || !bytes.Equal(got[0], fu[:20]) {
 		t.Fatal("non-H264 payload was modified")
 	}
+
+	var f rtpFragmenter
+	for i := 0; i < 2; i++ {
+		parts = f.fragment("h264", nal, maxRTPPayload)
+		if len(parts) != 3 || !bytes.Equal(parts[0][2:], data[:maxRTPPayload-2]) {
+			t.Fatalf("reused fragmenter pass %d parts=%d", i, len(parts))
+		}
+	}
+}
+
+func TestRTPBacklogMonitor(t *testing.T) {
+	var m rtpBacklogMonitor
+	start := time.Unix(1000, 0)
+	if m.observe(0, start, true) {
+		t.Fatal("first frame triggered backlog")
+	}
+	// Real-time media (30 fps) stays clean.
+	for i := 1; i <= 30; i++ {
+		if m.observe(uint32(i*3000), start.Add(time.Duration(i)*time.Second/30), true) {
+			t.Fatalf("clean frame %d triggered backlog", i)
+		}
+	}
+	// Media advances at 30 fps while arrival advances at 15 fps: lag grows.
+	ts := uint32(30 * 3000)
+	base := start.Add(time.Second)
+	var triggered bool
+	for i := 1; i <= 100; i++ {
+		ts += 3000
+		if m.observe(ts, base.Add(time.Duration(i)*time.Second/15), true) {
+			triggered = true
+			break
+		}
+	}
+	if !triggered {
+		t.Fatal("growing lag did not trigger backlog")
+	}
+}
+
+func TestActiveCaptureClaim(t *testing.T) {
+	a := &captureController{}
+	b := &captureController{}
+	if prev := claimActiveCapture(a); prev != nil {
+		t.Fatalf("first claim prev = %v", prev)
+	}
+	if prev := claimActiveCapture(b); prev != a {
+		t.Fatalf("second claim prev = %v, want a", prev)
+	}
+	releaseActiveCapture(a)
+	if prev := claimActiveCapture(b); prev != b {
+		t.Fatalf("stale release cleared active capture: prev = %v", prev)
+	}
+	releaseActiveCapture(b)
+	if prev := claimActiveCapture(a); prev != nil {
+		t.Fatalf("active capture not released: prev = %v", prev)
+	}
+	releaseActiveCapture(a)
 }
 
 func TestRTPContinuity(t *testing.T) {

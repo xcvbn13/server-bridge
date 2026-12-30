@@ -161,7 +161,9 @@ func handleWebRTCInput(channel webrtcDataChannel, data []byte) error {
 		text, err := desktopClipboardReader()
 		if err != nil {
 			clipboardFailure(channel, head.ID, err)
-			return err
+			// Polling requests expect an ack failure; avoid journal spam when
+			// the desktop has no clipboard tool installed.
+			return nil
 		}
 		if len(text) > webrtcClipboardLimit {
 			err := fmt.Errorf("clipboard text too large")
