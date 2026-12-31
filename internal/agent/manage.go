@@ -72,6 +72,17 @@ func dispatchManage(req proto.ManageRequest) proto.ManageResponse {
 		if err == nil {
 			data, err = serviceAction(ctx, args.Unit, args.Action)
 		}
+	case "processes.list":
+		data, err = listProcesses(ctx)
+	case "processes.kill":
+		var args struct {
+			PID    int    `json:"pid"`
+			Signal string `json:"signal"`
+		}
+		err = decodeManageArgs(req.Args, &args)
+		if err == nil {
+			data, err = killProcess(ctx, args.PID, args.Signal)
+		}
 	case "docker.overview":
 		data, err = dockerOverview(ctx)
 	case "docker.containers":

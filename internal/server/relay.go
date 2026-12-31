@@ -441,6 +441,9 @@ func (s *Server) ensureLimiters() {
 		if s.dockerRate == nil {
 			s.dockerRate = newRateLimiter(20.0/60.0, 10)
 		}
+		if s.processRate == nil {
+			s.processRate = newRateLimiter(10.0/60.0, 10)
+		}
 	})
 }
 

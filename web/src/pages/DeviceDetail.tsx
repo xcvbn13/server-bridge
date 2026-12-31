@@ -7,6 +7,7 @@ import { ago, bytes, Stat, uptime, usage } from '../deviceFormat'
 import ServiceManager from '../components/ServiceManager'
 import DockerManager from '../components/DockerManager'
 import LogExplorer from '../components/LogExplorer'
+import ProcessManager from '../components/ProcessManager'
 
 export default function DeviceDetail({ user, onLogout }: { user: User; onLogout: () => void }) {
   const { id } = useParams()
@@ -203,6 +204,7 @@ export default function DeviceDetail({ user, onLogout }: { user: User; onLogout:
                 </section>
               </div>
 
+              <ProcessManager deviceId={device.id} online={device.online} canManage={!!device.can_manage} />
             </>
           )}
 

@@ -74,6 +74,7 @@ type Server struct {
 	clipRate    *rateLimiter
 	serviceRate *rateLimiter
 	dockerRate  *rateLimiter
+	processRate *rateLimiter
 	limitOnce   sync.Once
 }
 
@@ -99,6 +100,7 @@ func Run() {
 		clipRate:    newRateLimiter(10, 20),
 		serviceRate: newRateLimiter(10.0/60.0, 10),
 		dockerRate:  newRateLimiter(20.0/60.0, 10),
+		processRate: newRateLimiter(10.0/60.0, 10),
 	}
 	if err := s.seedAdmin(ctx); err != nil {
 		log.Fatalf("seed admin: %v", err)
@@ -156,6 +158,8 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/devices/{id}/services/{unit}", s.requireUser(s.handleServiceGet))
 	mux.HandleFunc("GET /api/devices/{id}/services/{unit}/logs", s.requireUser(s.handleServiceLogs))
 	mux.HandleFunc("POST /api/devices/{id}/services/{unit}/action", s.requireUser(s.handleServiceAction))
+	mux.HandleFunc("GET /api/devices/{id}/processes", s.requireUser(s.handleProcessesList))
+	mux.HandleFunc("POST /api/devices/{id}/processes/{pid}/kill", s.requireUser(s.handleProcessKill))
 	mux.HandleFunc("GET /api/devices/{id}/docker/overview", s.requireUser(s.handleDockerOverview))
 	mux.HandleFunc("GET /api/devices/{id}/docker/containers", s.requireUser(s.handleDockerContainers))
 	mux.HandleFunc("GET /api/devices/{id}/docker/containers/{cid}", s.requireUser(s.handleDockerInspect))

@@ -82,6 +82,28 @@ type ServiceLogs struct {
 	Entries []LogEntry `json:"entries"`
 }
 
+type ProcessInfo struct {
+	PID         int     `json:"pid"`
+	PPID        int     `json:"ppid"`
+	Name        string  `json:"name"`
+	User        string  `json:"user"`
+	UID         uint32  `json:"uid"`
+	Command     string  `json:"command,omitempty"`
+	State       string  `json:"state,omitempty"`
+	CPUPercent  float64 `json:"cpu_percent"`
+	MemoryBytes uint64  `json:"memory_bytes"`
+	Threads     int     `json:"threads,omitempty"`
+}
+
+type ProcessList struct {
+	Processes []ProcessInfo `json:"processes"`
+}
+
+type ProcessActionResult struct {
+	OK      bool   `json:"ok"`
+	Message string `json:"message,omitempty"`
+}
+
 const (
 	DefaultTerminalCols = 120
 	DefaultTerminalRows = 40

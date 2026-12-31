@@ -621,6 +621,41 @@ button.copy { white-space: nowrap; align-self: stretch; }
 .dep-chips code { padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; font-size: 13px; color: var(--muted); background: var(--code-bg); }
 .service-logs-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 2px; }
 .service-logs-head .muted { font-size: 13px; }
+.process-card { margin-top: 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.process-head .muted { margin: 3px 0 0; font-size: 13px; }
+.process-toolbar { margin-bottom: 0; }
+.process-toolbar .search { min-width: 170px; max-width: none; flex: 1 1 220px; }
+.process-table { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; min-width: 0; }
+.process-body { max-height: 520px; overflow: auto; }
+.process-row {
+  display: grid;
+  grid-template-columns: minmax(170px, 1.35fr) minmax(72px, 0.55fr) 62px 78px minmax(140px, 2fr);
+  gap: 10px;
+  align-items: center;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line-soft);
+  min-width: 0;
+}
+.process-row-manage { grid-template-columns: minmax(170px, 1.35fr) minmax(72px, 0.55fr) 62px 78px minmax(140px, 2fr) 78px; }
+.process-body .process-row:last-child { border-bottom: 0; }
+.process-body .process-row:hover { background: var(--hover-bg); }
+.process-row-head { background: var(--panel2); color: var(--muted); font-size: 13px; font-weight: 500; border-bottom: 1px solid var(--line); }
+.process-cell { min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
+.process-name-cell { display: flex; align-items: center; gap: 4px; }
+.process-tree { width: 14px; flex: 0 0 14px; color: var(--muted); font: 13px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.process-name-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.process-name-main strong { font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
+.process-name-main .muted { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.process-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.process-command {
+  color: var(--muted);
+  font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.process-action { display: flex; justify-content: flex-end; }
+.process-action button { min-height: 32px; padding: 4px 10px; font-size: 13px; }
 .log-panel {
   display: flex;
   flex-direction: column;
@@ -1074,6 +1109,23 @@ button.copy { white-space: nowrap; align-self: stretch; }
 }
 @keyframes overlay-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes spin { to { transform: rotate(360deg); } }
+@media (max-width: 720px) {
+  .process-row, .process-row-manage {
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
+    gap: 4px 10px;
+    align-items: center;
+    padding: 10px 12px;
+  }
+  .process-row-head { display: none; }
+  .process-name-cell { grid-column: 1 / 4; grid-row: 1; }
+  .process-row:not(.process-row-manage) .process-name-cell { grid-column: 1 / -1; }
+  .process-action { grid-column: 4; grid-row: 1 / span 2; }
+  .process-user-cell { grid-column: 1; grid-row: 2; color: var(--muted); }
+  .process-cell[data-label="CPU"] { grid-column: 2; grid-row: 2; }
+  .process-cell[data-label="RAM"] { grid-column: 3; grid-row: 2; }
+  .process-user-cell::before, .process-num::before { content: attr(data-label) " "; color: var(--muted); }
+  .process-command { grid-column: 1 / -1; grid-row: 3; white-space: normal; overflow-wrap: anywhere; }
+}
 @media (prefers-reduced-motion: reduce) {
   .resource-loading-overlay { animation: none; }
   .spinner { animation: none; }
