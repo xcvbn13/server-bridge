@@ -172,10 +172,7 @@ func normalizedPointerCoord(v float64) uint16 {
 	return uint16(v*65535 + 0.5)
 }
 
-func (p *captureProcess) sendPointerPosition(x, y float64) {
-	if p == nil || p.ipc == nil {
-		return
-	}
+func nativePointerMessage(x, y float64) [nativePointerMsgLen]byte {
 	var msg [nativePointerMsgLen]byte
 	copy(msg[0:4], nativePointerEvent)
 	px := normalizedPointerCoord(x)
@@ -184,6 +181,14 @@ func (p *captureProcess) sendPointerPosition(x, y float64) {
 	msg[5] = byte(px >> 8)
 	msg[6] = byte(py)
 	msg[7] = byte(py >> 8)
+	return msg
+}
+
+func (p *captureProcess) sendPointerPosition(x, y float64) {
+	if p == nil || p.ipc == nil {
+		return
+	}
+	msg := nativePointerMessage(x, y)
 	p.ipcWriteMu.Lock()
 	defer p.ipcWriteMu.Unlock()
 	_ = p.ipc.SetWriteDeadline(time.Now().Add(200 * time.Millisecond))
@@ -279,6 +284,13 @@ func startNativeCapture(path, backend string, track *webrtc.TrackLocalStaticRTP,
 		return nil, fmt.Errorf("start helper: %w", err)
 	}
 	_ = childFile.Close()
+
+	if x, y, ok := desktopInput.lastPointer(); ok {
+		msg := nativePointerMessage(x, y)
+		_ = conn.SetWriteDeadline(time.Now().Add(200 * time.Millisecond))
+		_, _ = conn.Write(msg[:])
+		_ = conn.SetWriteDeadline(time.Time{})
+	}
 
 	waitCh := make(chan error, 1)
 	go func() {

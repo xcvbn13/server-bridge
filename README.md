@@ -329,7 +329,7 @@ target symlinks are removed.
 ## Native capture helper
 
 <p align="center">
-  <img src="docs/assets/capture-pipeline.svg" alt="Animated capture pipeline: Wayland or X11 frames enter the Rust capture helper, cursor rectangles are masked during frame diff, x264 encodes only changed content, and the browser draws the cursor locally." width="100%">
+  <img src="docs/assets/capture-pipeline.svg" alt="Animated capture pipeline: Wayland or X11 frames enter the Rust capture helper, cursor pixels are removed from frames, x264 encodes only changed content, and the browser draws the cursor locally." width="100%">
 </p>
 
 For H.264 sessions on `amd64` and `arm64`, the agent embeds a Rust helper that
@@ -339,11 +339,11 @@ over a local socket. Wayland capture runs in its own thread with an overlapped
 encoder pipeline.
 
 The agent sends normalized pointer positions to the helper over the same IPC
-socket, and the helper masks the previous/current cursor rectangles when
-comparing frames. This keeps pointer-only movement from triggering encodes even
-though Wayfire `wlr-screencopy` can still embed the software cursor with
-`overlay_cursor=0`; the browser draws the cursor locally. Non-cursor changes
-still encode normally.
+socket. The helper removes Wayfire's embedded software cursor from captured
+frames using a clean-background buffer and recent cursor rectangles, so
+pointer-only movement does not trigger encodes even though
+`wlr-screencopy` can still embed the software cursor with `overlay_cursor=0`;
+the browser draws the cursor locally. Non-cursor changes still encode normally.
 
 The helper removes the `wf-recorder`/`ffmpeg` process, pipe, and UDP relay from
 the normal path. Identical frames are skipped, idle capture drops to 10 fps,

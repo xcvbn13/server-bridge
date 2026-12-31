@@ -11,9 +11,10 @@ peluang penghematan RAM/damage region tanpa menurunkan target 1080p60.
   helper X11 tidak lagi menggambar overlay cursor XFixes. Helper Wayland memakai
   `capture_output(0, ...)`, tetapi Wayfire 0.7.5 tetap menyertakan software
   cursor di frame. Agent mengirim posisi pointer ternormalisasi (`SBPO`) lewat
-  IPC helper; helper me-mask area kursor sebelumnya/sekarang saat `frames_differ`
-  sehingga perubahan kursor saja memakai frame lama tanpa encode. Perubahan
-  konten di luar area kursor tetap encode normal.
+  IPC helper, termasuk posisi terakhir saat helper dimulai; helper menghapus
+  piksel software cursor dengan buffer background bersih dan riwayat kotak
+  kursor terbaru sebelum membandingkan frame, sehingga perubahan kursor saja
+  tidak memicu encode. Perubahan konten di luar area kursor tetap encode normal.
 - x264 dibuat eksplisit low-memory: `ref=1`, tanpa B-frame/lookahead, dan buffer
   paket H.264 dipakai ulang antar-frame.
 - Audit damage region dan memory dilakukan terhadap Wayfire, wlr-screencopy v3,
