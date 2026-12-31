@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-labelledby="title desc">
+  <title id="title">Server Bridge overview</title>
+  <desc id="desc">Animated diagram: a browser connects to the Server Bridge server, which signals a Linux endpoint agent over an outbound tunnel. WebRTC media and input move directly between browser and agent, or through TURN.</desc>
+  <defs>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.2" fill="#ecdcd0"/>
+    </pattern>
+    <style>
+      text { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      .dash { stroke-dasharray: 7 7; animation: dash 1.2s linear infinite; }
+      @keyframes dash { to { stroke-dashoffset: -14; } }
+      .pulse { animation: pulse 2.2s ease-in-out infinite; }
+      @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
+      @media (prefers-reduced-motion: reduce) { .dash, .pulse { animation: none; } }
+    </style>
+  </defs>
+
+  <rect x="1" y="1" width="1198" height="318" rx="28" fill="#fef4ec" stroke="#ecdcd0" stroke-width="2"/>
+  <rect x="1" y="1" width="1198" height="318" rx="28" fill="url(#dots)" opacity=".65"/>
+
+  <!-- Left: title and positioning -->
+  <text x="56" y="76" font-size="16" font-weight="700" fill="#cd7a55">Self-hosted remote access for Linux</text>
+  <text x="56" y="132" font-size="54" font-weight="800" letter-spacing="-1.5" fill="#14213d">Server Bridge</text>
+  <text x="56" y="178" font-size="25" font-weight="650" fill="#33291f">Your Linux machine, one browser tab away.</text>
+  <text x="56" y="213" font-size="15" fill="#6f6a66">No inbound ports on managed machines. One outbound socket. Live control.</text>
+
+  <g font-size="12" font-weight="700" fill="#33291f">
+    <rect x="56" y="242" width="78" height="30" rx="15" fill="#b9d6ea"/>
+    <text x="95" y="262" text-anchor="middle">WebRTC</text>
+    <rect x="144" y="242" width="78" height="30" rx="15" fill="#f7dc93"/>
+    <text x="183" y="262" text-anchor="middle">Terminal</text>
+    <rect x="232" y="242" width="62" height="30" rx="15" fill="#fad4be"/>
+    <text x="263" y="262" text-anchor="middle">Files</text>
+    <rect x="304" y="242" width="78" height="30" rx="15" fill="#b9d9bc"/>
+    <text x="343" y="262" text-anchor="middle">Metrics</text>
+  </g>
+
+  <!-- Connecting paths -->
+  <path id="wss-browser" d="M 792 128 C 820 74, 862 72, 900 92" fill="none" stroke="#2f6f9f" stroke-width="2.4" stroke-linecap="round"/>
+  <path id="wss-agent" d="M 1010 94 C 1048 74, 1086 76, 1112 120" fill="none" stroke="#3f7d4e" stroke-width="2.4" stroke-linecap="round"/>
+  <path id="webrtc-path" d="M 856 210 C 920 270, 1010 276, 1066 212" fill="none" stroke="#cd7a55" stroke-width="2.4" stroke-linecap="round" class="dash"/>
+
+  <text x="840" y="68" font-size="11" font-weight="700" fill="#2f6f9f" text-anchor="middle">HTTPS / WSS</text>
+  <text x="1050" y="67" font-size="11" font-weight="700" fill="#3f7d4e" text-anchor="middle">outbound WSS</text>
+  <text x="958" y="292" font-size="11" font-weight="700" fill="#cd7a55" text-anchor="middle">WebRTC media · input · clipboard</text>
+
+  <!-- Moving packets -->
+  <circle r="4.5" fill="#2f6f9f">
+    <animateMotion dur="2.6s" repeatCount="indefinite" rotate="auto"><mpath href="#wss-browser"/></animateMotion>
+  </circle>
+  <circle r="3.2" fill="#2f6f9f">
+    <animateMotion dur="2.6s" begin="1.3s" repeatCount="indefinite" rotate="auto"><mpath href="#wss-browser"/></animateMotion>
+  </circle>
+  <circle r="4.5" fill="#3f7d4e">
+    <animateMotion dur="2.6s" begin=".5s" repeatCount="indefinite" rotate="auto"><mpath href="#wss-agent"/></animateMotion>
+  </circle>
+  <circle r="4.2" fill="#cd7a55">
+    <animateMotion dur="3.4s" begin=".2s" repeatCount="indefinite" rotate="auto"><mpath href="#webrtc-path"/></animateMotion>
+  </circle>
+  <circle r="2.8" fill="#cd7a55">
+    <animateMotion dur="3.4s" begin="1.9s" repeatCount="indefinite" rotate="auto"><mpath href="#webrtc-path"/></animateMotion>
+  </circle>
+
+  <!-- Browser card -->
+  <g>
+    <rect x="676" y="102" width="180" height="140" rx="16" fill="#fff8f3" stroke="#33291f" stroke-width="1.8"/>
+    <path d="M 676 118 Q 676 102 692 102 H 840 Q 856 102 856 118 V 132 H 676 Z" fill="#b9d6ea" stroke="#33291f" stroke-width="1.8"/>
+    <circle cx="692" cy="117" r="3" fill="#cd7a55"/>
+    <circle cx="703" cy="117" r="3" fill="#f7dc93"/>
+    <circle cx="714" cy="117" r="3" fill="#3f7d4e"/>
+    <text x="836" y="121" font-size="11" font-weight="700" fill="#33291f" text-anchor="end">Browser</text>
+
+    <rect x="690" y="144" width="152" height="84" rx="9" fill="#14213d"/>
+    <rect x="700" y="154" width="58" height="8" rx="4" fill="#b9d6ea"/>
+    <rect x="700" y="170" width="96" height="6" rx="3" fill="#f7dc93" opacity=".85"/>
+    <rect x="700" y="182" width="72" height="6" rx="3" fill="#fad4be" opacity=".75"/>
+    <rect x="700" y="194" width="112" height="6" rx="3" fill="#b9d9bc" opacity=".75"/>
+    <rect x="700" y="206" width="54" height="6" rx="3" fill="#d6caee" opacity=".75"/>
+
+    <!-- animated local cursor -->
+    <g>
+      <animateTransform attributeName="transform" type="translate" values="0 0; 26 -8; 48 6; 18 12; 0 0" dur="5.5s" repeatCount="indefinite"/>
+      <path d="M 778 170 L 778 190 L 783 186 L 787 195 L 790 193 L 786 185 L 793 184 Z" fill="#fffaf5" stroke="#33291f" stroke-width="1.2" stroke-linejoin="round"/>
+    </g>
+  </g>
+
+  <!-- Server card -->
+  <g>
+    <rect x="900" y="38" width="112" height="92" rx="16" fill="#f7dc93" stroke="#33291f" stroke-width="1.8"/>
+    <rect x="916" y="56" width="80" height="38" rx="8" fill="#fff8f3" stroke="#33291f" stroke-width="1.4"/>
+    <rect x="925" y="66" width="10" height="18" rx="3" fill="#2f6f9f"/>
+    <rect x="941" y="61" width="10" height="23" rx="3" fill="#cd7a55"/>
+    <rect x="957" y="70" width="10" height="14" rx="3" fill="#3f7d4e"/>
+    <circle cx="983" cy="65" r="2.6" fill="#3f7d4e" class="pulse"/>
+    <text x="956" y="116" font-size="12" font-weight="700" fill="#33291f" text-anchor="middle">Server · auth + relay</text>
+  </g>
+
+  <!-- Agent card -->
+  <g>
+    <rect x="1032" y="118" width="140" height="126" rx="16" fill="#fff8f3" stroke="#33291f" stroke-width="1.8"/>
+    <rect x="1048" y="134" width="108" height="72" rx="9" fill="#f9e9dd" stroke="#33291f" stroke-width="1.4"/>
+    <text x="1060" y="162" font-size="14" font-weight="800" fill="#3f7d4e">$</text>
+    <text x="1074" y="162" font-size="12" font-weight="700" fill="#33291f">agent</text>
+    <rect x="1060" y="174" width="62" height="6" rx="3" fill="#b9d9bc"/>
+    <rect x="1060" y="186" width="82" height="6" rx="3" fill="#f7dc93"/>
+    <circle cx="1140" cy="148" r="3" fill="#3f7d4e" class="pulse"/>
+    <text x="1102" y="228" font-size="12" font-weight="700" fill="#33291f" text-anchor="middle">Linux endpoint</text>
+  </g>
+</svg>
