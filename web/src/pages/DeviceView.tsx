@@ -68,6 +68,10 @@ function waitForClipboardProvide(sock: object): Promise<void> {
   })
 }
 
+function editableTarget(target: EventTarget | null) {
+  return target instanceof HTMLElement && Boolean(target.closest('input, textarea, [contenteditable="true"]'))
+}
+
 // Map a browser client coordinate onto the letterboxed remote video frame.
 function remotePoint(video: HTMLVideoElement, clientX: number, clientY: number) {
   const vw = video.videoWidth
@@ -94,6 +98,8 @@ export default function DeviceView() {
   const [clientConfigReady, setClientConfigReady] = useState(false)
   const [latency, setLatency] = useState<Latency | null>(null)
   const [clipboard, setClipboard] = useState('')
+  const [pasteHelp, setPasteHelp] = useState(false)
+  const [pasteDraft, setPasteDraft] = useState('')
   const [note, setNote] = useState('')
   const [quality, setQuality] = useState(9)
   const [fps, setFps] = useState(60)
@@ -127,6 +133,7 @@ export default function DeviceView() {
   const lastRemoteClipboard = useRef('')
   const remoteChangedAt = useRef(0)
   const copyIntentUntil = useRef(0)
+  const pasteModeRef = useRef<PasteMode>('app')
   const noteTimer = useRef<number | undefined>(undefined)
 
   function flashNote(message: string) {
@@ -413,7 +420,8 @@ export default function DeviceView() {
       }
       return pasteText(text, mode, announce)
     } catch {
-      if (announce) flashNote('clipboard blocked')
+      setPasteDraft('')
+      setPasteHelp(true)
       return false
     }
   }
@@ -1189,18 +1197,28 @@ export default function DeviceView() {
 
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
-      const active = Boolean(document.fullscreenElement) || screen.current?.contains(e.target as Node)
+      if (editableTarget(e.target)) return
+      const active =
+        Boolean(document.fullscreenElement) ||
+        screen.current?.contains(e.target as Node) ||
+        screen.current?.contains(document.activeElement)
       if (!active) return
       const text = e.clipboardData?.getData('text/plain') ?? ''
       if (!text) return
       e.preventDefault()
       e.stopPropagation()
-      void pasteText(text, 'app', true).then((ok) => {
+      const mode = pasteModeRef.current
+      pasteModeRef.current = 'app'
+      void pasteText(text, mode, true).then((ok) => {
         if (ok) focusRemote()
       })
     }
     const onKeyDown = (e: KeyboardEvent) => {
-      const active = Boolean(document.fullscreenElement) || screen.current?.contains(e.target as Node)
+      if (editableTarget(e.target)) return
+      const active =
+        Boolean(document.fullscreenElement) ||
+        screen.current?.contains(e.target as Node) ||
+        screen.current?.contains(document.activeElement)
       if (!active || e.repeat || e.altKey) return
       if ((e.ctrlKey || e.metaKey) && e.code === 'KeyC') {
         // Let the remote app receive the copy shortcut; copy its clipboard
@@ -1211,10 +1229,10 @@ export default function DeviceView() {
       const pasteV = (e.ctrlKey || e.metaKey) && e.code === 'KeyV'
       const pasteInsert = e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === 'Insert'
       if (!pasteV && !pasteInsert) return
-      e.preventDefault()
-      e.stopImmediatePropagation()
-      const mode: PasteMode = pasteInsert ? 'insert' : e.shiftKey ? 'terminal' : 'app'
-      void pasteLocalToRemote(mode, true)
+      pasteModeRef.current = pasteInsert ? 'insert' : e.shiftKey ? 'terminal' : 'app'
+      // Let the browser emit a native paste event. Its clipboardData is
+      // available even when navigator.clipboard.readText is denied or absent.
+      e.stopPropagation()
     }
     const onPointerDown = (e: PointerEvent) => {
       if (screen.current?.contains(e.target as Node)) void syncLocalClipboard()
@@ -1401,6 +1419,46 @@ export default function DeviceView() {
       </header>
       <div className="screen" ref={screen} />
       {note && <div className="desk-toast" role="status">{note}</div>}
+      {pasteHelp && (
+        <div
+          className="paste-dialog-backdrop"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setPasteHelp(false)
+          }}
+        >
+          <div className="paste-dialog" role="dialog" aria-modal="true" aria-label="Paste clipboard">
+            <p className="muted">Browser menolak akses clipboard. Tempel teks di sini (Ctrl+V), lalu kirim ke desktop.</p>
+            <textarea
+              autoFocus
+              rows={5}
+              value={pasteDraft}
+              onChange={(e) => setPasteDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') setPasteHelp(false)
+              }}
+            />
+            <div className="paste-dialog-actions">
+              <button type="button" className="ghost" onClick={() => setPasteHelp(false)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!pasteDraft}
+                onClick={() => {
+                  const text = pasteDraft
+                  setPasteDraft('')
+                  setPasteHelp(false)
+                  void pasteText(text, 'app', true).then((ok) => {
+                    if (ok) focusRemote()
+                  })
+                }}
+              >
+                Send
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
