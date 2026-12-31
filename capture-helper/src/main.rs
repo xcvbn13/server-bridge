@@ -5,9 +5,10 @@ mod ipc;
 
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::net::UnixStream;
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
-use capture::{wayland::WaylandCapture, x11::X11Capture, Capture};
+use capture::{wayland::WaylandCapture, x11::X11Capture, Capture, FrameInfo};
 use convert::FrameConverter;
 use encode::{EncoderConfig, H264Encoder};
 use ipc::{FrameHeader, FLAG_KEYFRAME};
@@ -111,6 +112,20 @@ fn main() {
     }
 }
 
+struct CapturedFrame {
+    data: Vec<u8>,
+    info: FrameInfo,
+    captured_at: Instant,
+    capture_time: Duration,
+    force_keyframe: bool,
+    idle_capture: bool,
+}
+
+struct CaptureControl {
+    buf: Vec<u8>,
+    idle: bool,
+}
+
 fn run() -> Result<(), String> {
     let cfg = Config::parse(std::env::args().skip(1))?;
     let mut capturer: Box<dyn Capture> = match cfg.backend {
@@ -119,7 +134,31 @@ fn run() -> Result<(), String> {
     };
     let (src_width, src_height) = capturer.dimensions();
     let (out_width, out_height) = convert::output_size(src_width, src_height, cfg.scale);
-    let mut converter = FrameConverter::new(src_width, src_height, out_width, out_height);
+    let start = Instant::now();
+
+    let read_stream = unsafe { UnixStream::from_raw_fd(IPC_FD) };
+    let read_fd = read_stream.as_raw_fd();
+    let write_fd = unsafe { libc::dup(IPC_FD) };
+    if write_fd < 0 {
+        return Err(format!(
+            "duplicate IPC fd: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let write_stream = unsafe { UnixStream::from_raw_fd(write_fd) };
+    write_stream
+        .set_write_timeout(Some(Duration::from_secs(2)))
+        .map_err(|e| format!("set IPC timeout: {e}"))?;
+
+    let (ready_tx, ready_rx) = mpsc::sync_channel::<CapturedFrame>(1);
+    let (free_tx, free_rx) = mpsc::channel::<CaptureControl>();
+    free_tx
+        .send(CaptureControl {
+            buf: Vec::new(),
+            idle: false,
+        })
+        .map_err(|_| "encoder buffer pool unavailable".to_string())?;
+
     let encoder_cfg = EncoderConfig {
         fps: cfg.fps,
         bitrate_kbps: cfg.bitrate_kbps,
@@ -127,70 +166,84 @@ fn run() -> Result<(), String> {
         gop: cfg.gop,
         threads: cfg.threads,
     };
-    let mut encoder = H264Encoder::new(&encoder_cfg, out_width, out_height)?;
+    let encoder_config = cfg.clone();
+    let (init_tx, init_rx) = mpsc::channel::<Result<(), String>>();
+    let encoder_handle = std::thread::spawn(move || -> Result<(), String> {
+        let converter = FrameConverter::new(src_width, src_height, out_width, out_height);
+        let encoder = match H264Encoder::new(&encoder_cfg, out_width, out_height) {
+            Ok(encoder) => {
+                let _ = init_tx.send(Ok(()));
+                encoder
+            }
+            Err(err) => {
+                let _ = init_tx.send(Err(err.clone()));
+                return Err(err);
+            }
+        };
+        encode_loop(
+            encoder_config,
+            converter,
+            encoder,
+            out_width,
+            out_height,
+            ready_rx,
+            free_tx,
+            write_stream,
+            start,
+        )
+    });
+    match init_rx.recv() {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => {
+            let _ = encoder_handle.join();
+            return Err(err);
+        }
+        Err(_) => {
+            let _ = encoder_handle.join();
+            return Err("encoder thread failed to start".into());
+        }
+    }
 
-    let mut stream = unsafe { UnixStream::from_raw_fd(IPC_FD) };
-    stream
-        .set_write_timeout(Some(Duration::from_secs(2)))
-        .map_err(|e| format!("set IPC timeout: {e}"))?;
-    let ipc_fd = stream.as_raw_fd();
+    let active_interval = Duration::from_secs_f64(1.0 / cfg.fps as f64);
+    let idle_interval = Duration::from_secs_f64(1.0 / cfg.idle_fps as f64);
+    // Wayland screencopy is paced by compositor commits; sleeping here drifts and misses frames.
+    let native_pace = cfg.backend == Backend::Wayland && cfg.fps >= 60;
+    let mut buf: Vec<u8> = Vec::new();
+    let mut next = Instant::now();
+    let mut idle = false;
     let mut key_requested = false;
     let mut ipc_buf = Vec::with_capacity(64);
 
-    let stats_enabled = std::env::var("WEBRTC_CAPTURE_STATS")
-        .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
-        .unwrap_or(false);
-    let active_interval = Duration::from_secs_f64(1.0 / cfg.fps as f64);
-    let idle_interval = Duration::from_secs_f64(1.0 / cfg.idle_fps as f64);
-    const IDLE_AFTER_UNCHANGED: u32 = 4;
-
-    let start = Instant::now();
-    let mut next = start;
-    let mut idle = false;
-    let mut unchanged_frames = 0u32;
-    let mut frame_buf = Vec::new();
-    let mut prev_buf = Vec::new();
-    let mut have_prev = false;
-    let mut last_emit: Option<Instant> = None;
-    let mut pts: i64 = 0;
-
-    let mut stat_start = Instant::now();
-    let mut stat_cpu_start = process_cpu_time();
-    let mut stat_captures = 0u64;
-    let mut stat_emitted = 0u64;
-    let mut stat_skipped = 0u64;
-    let mut stat_idle = 0u64;
-    let mut stat_capture = Duration::ZERO;
-    let mut stat_convert = Duration::ZERO;
-    let mut stat_encode = Duration::ZERO;
-
-    loop {
-        let capture_start = Instant::now();
-        let info = capturer.capture(&mut frame_buf)?;
-        stat_capture += capture_start.elapsed();
-        stat_captures += 1;
-        if idle {
-            stat_idle += 1;
+    let capture_result: Result<(), String> = loop {
+        let interval = if idle { idle_interval } else { active_interval };
+        let now = Instant::now();
+        if next > now && !(native_pace && !idle) {
+            std::thread::sleep(next - now);
         }
+        let capture_start = Instant::now();
+        let info = match capturer.capture(&mut buf) {
+            Ok(info) => info,
+            Err(err) => break Err(err),
+        };
+        let capture_time = capture_start.elapsed();
         if info.width != src_width || info.height != src_height {
-            return Err(format!(
+            break Err(format!(
                 "capture size changed {}x{} -> {}x{}",
                 src_width, src_height, info.width, info.height
             ));
         }
-        let changed = !have_prev || frame_buf.as_slice() != prev_buf.as_slice();
 
         let mut read_buf = [0u8; 64];
         let n = unsafe {
             libc::recv(
-                ipc_fd,
+                read_fd,
                 read_buf.as_mut_ptr().cast(),
                 read_buf.len(),
                 libc::MSG_DONTWAIT,
             )
         };
         if n == 0 {
-            return Ok(());
+            break Ok(());
         }
         if n > 0 {
             ipc_buf.extend_from_slice(&read_buf[..n as usize]);
@@ -210,11 +263,116 @@ fn run() -> Result<(), String> {
                 err.kind(),
                 std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
             ) {
-                return Err(format!("read IPC keyframe request: {err}"));
+                break Err(format!("read IPC keyframe request: {err}"));
             }
         }
 
-        let was_idle = idle;
+        let frame = CapturedFrame {
+            data: std::mem::take(&mut buf),
+            info,
+            captured_at: capture_start,
+            capture_time,
+            force_keyframe: key_requested,
+            idle_capture: idle,
+        };
+        key_requested = false;
+        if ready_tx.send(frame).is_err() {
+            break Err("encoder stopped".into());
+        }
+        match free_rx.recv() {
+            Ok(control) => {
+                buf = control.buf;
+                let after = Instant::now();
+                if control.idle != idle {
+                    idle = control.idle;
+                    next = after + if idle { idle_interval } else { active_interval };
+                } else {
+                    next += interval;
+                    if next <= after {
+                        next = after;
+                    }
+                }
+            }
+            Err(_) => break Err("encoder stopped".into()),
+        }
+    };
+    drop(ready_tx);
+    let encoder_result = encoder_handle
+        .join()
+        .map_err(|_| "encoder thread panicked".to_string())?;
+    match encoder_result {
+        Err(err) => Err(err),
+        Ok(()) => capture_result,
+    }
+}
+
+fn frames_differ(prev: &CapturedFrame, frame: &CapturedFrame) -> bool {
+    let a = prev.data.as_slice();
+    let b = frame.data.as_slice();
+    if a.len() != b.len() {
+        return true;
+    }
+    let stride = frame.info.stride as usize;
+    if stride > 0 && stride <= a.len() {
+        let mut offset = 0usize;
+        while offset + stride <= a.len() {
+            if a[offset..offset + stride] != b[offset..offset + stride] {
+                return true;
+            }
+            offset += stride * 16;
+        }
+    }
+    a != b
+}
+
+fn encode_loop(
+    cfg: Config,
+    mut converter: FrameConverter,
+    mut encoder: H264Encoder,
+    out_width: u32,
+    out_height: u32,
+    ready_rx: Receiver<CapturedFrame>,
+    free_tx: Sender<CaptureControl>,
+    mut stream: UnixStream,
+    start: Instant,
+) -> Result<(), String> {
+    let stats_enabled = std::env::var("WEBRTC_CAPTURE_STATS")
+        .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
+        .unwrap_or(false);
+    const IDLE_AFTER_UNCHANGED: u32 = 4;
+
+    let mut prev: Option<CapturedFrame> = None;
+    let mut idle = false;
+    let mut unchanged_frames = 0u32;
+    let mut last_emit: Option<Instant> = None;
+
+    let mut stat_start = Instant::now();
+    let mut stat_cpu_start = process_cpu_time();
+    let mut stat_captures = 0u64;
+    let mut stat_emitted = 0u64;
+    let mut stat_skipped = 0u64;
+    let mut stat_idle = 0u64;
+    let mut stat_capture = Duration::ZERO;
+    let mut stat_convert = Duration::ZERO;
+    let mut stat_encode = Duration::ZERO;
+
+    loop {
+        let frame = match ready_rx.recv() {
+            Ok(frame) => frame,
+            Err(_) => return Ok(()),
+        };
+        stat_captures += 1;
+        stat_capture += frame.capture_time;
+        if frame.idle_capture {
+            stat_idle += 1;
+        }
+
+        let have_prev = prev.is_some();
+        let changed = match prev.as_ref() {
+            Some(previous) => frames_differ(previous, &frame),
+            None => true,
+        };
+        let key_requested = frame.force_keyframe;
         if changed || key_requested {
             idle = false;
             unchanged_frames = 0;
@@ -226,19 +384,29 @@ fn run() -> Result<(), String> {
         }
 
         if changed || key_requested {
-            let now = Instant::now();
+            let old_prev = prev.replace(frame);
+            if let Some(old) = old_prev {
+                let _ = free_tx.send(CaptureControl {
+                    buf: old.data,
+                    idle,
+                });
+            }
+            let current = prev.as_ref().ok_or("missing current frame")?;
+            let captured_at = current.captured_at;
             let keyframe_gap_due = last_emit
-                .map(|t| now.duration_since(t) >= Duration::from_secs(2))
+                .map(|t| captured_at.saturating_duration_since(t) >= Duration::from_secs(2))
                 .unwrap_or(false);
             let force_keyframe = !have_prev || key_requested || keyframe_gap_due;
+            let pts = (captured_at.duration_since(start).as_micros() * cfg.fps as u128
+                / 1_000_000) as i64;
             let mut convert_time = Duration::ZERO;
             let encode_start = Instant::now();
             let encoded = encoder.encode_with(force_keyframe, pts, |y, ys, u, us, v, vs| {
                 let t = Instant::now();
                 let res = converter.convert_into(
-                    &frame_buf,
-                    info.stride,
-                    info.format,
+                    &current.data,
+                    current.info.stride,
+                    current.info.format,
                     y,
                     ys,
                     u,
@@ -261,22 +429,22 @@ fn run() -> Result<(), String> {
                     width: out_width,
                     height: out_height,
                     payload_len: frame.data.len() as u32,
-                    pts_us: now.duration_since(start).as_micros() as u64,
+                    pts_us: captured_at.duration_since(start).as_micros() as u64,
                 };
                 ipc::write_frame(&mut stream, header, &frame.data)
                     .map_err(|e| format!("write IPC frame: {e}"))?;
                 stream.flush().ok();
-                std::mem::swap(&mut frame_buf, &mut prev_buf);
-                have_prev = true;
-                last_emit = Some(now);
-                pts += 1;
-                key_requested = false;
+                last_emit = Some(captured_at);
                 stat_emitted += 1;
             } else {
                 stat_skipped += 1;
             }
         } else {
             stat_skipped += 1;
+            let _ = free_tx.send(CaptureControl {
+                buf: frame.data,
+                idle,
+            });
         }
 
         if stats_enabled && stat_start.elapsed() >= Duration::from_secs(5) {
@@ -321,20 +489,6 @@ fn run() -> Result<(), String> {
             stat_capture = Duration::ZERO;
             stat_convert = Duration::ZERO;
             stat_encode = Duration::ZERO;
-        }
-
-        let interval = if idle { idle_interval } else { active_interval };
-        let after = Instant::now();
-        if idle != was_idle {
-            next = after + interval;
-        } else {
-            next += interval;
-            if next <= after {
-                next = after + interval;
-            }
-        }
-        if next > after {
-            std::thread::sleep(next - after);
         }
     }
 }
@@ -391,6 +545,34 @@ mod tests {
         let first = process_cpu_time();
         let second = process_cpu_time();
         assert!(second >= first);
+    }
+
+    fn frame(width: u32, height: u32, stride: usize) -> CapturedFrame {
+        CapturedFrame {
+            data: vec![0; stride * height as usize],
+            info: FrameInfo {
+                width,
+                height,
+                stride,
+                format: capture::PixelFormat::Bgra,
+            },
+            captured_at: Instant::now(),
+            capture_time: Duration::ZERO,
+            force_keyframe: false,
+            idle_capture: false,
+        }
+    }
+
+    #[test]
+    fn frames_differ_checks_sampled_and_changed_rows() {
+        let prev = frame(4, 17, 16);
+        assert!(!frames_differ(&prev, &prev));
+        let mut sampled = frame(4, 17, 16);
+        sampled.data[0] = 1;
+        assert!(frames_differ(&prev, &sampled));
+        let mut unsampled = frame(4, 17, 16);
+        unsampled.data[16] = 1;
+        assert!(frames_differ(&prev, &unsampled));
     }
 
     #[test]
