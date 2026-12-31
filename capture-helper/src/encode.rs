@@ -12,14 +12,15 @@ pub struct EncoderConfig {
 }
 
 pub struct EncodedFrame {
-    pub data: Vec<u8>,
     pub keyframe: bool,
+    pub len: usize,
 }
 
 pub struct H264Encoder {
     raw: *mut x264_t,
     picture: x264_picture_t,
     output: x264_picture_t,
+    packet: Vec<u8>,
     #[cfg(test)]
     width: i32,
     height: i32,
@@ -53,6 +54,10 @@ impl H264Encoder {
         };
 
         set("threads", cfg.threads.to_string())?;
+        set("ref", "1".into())?;
+        set("bframes", "0".into())?;
+        set("rc-lookahead", "0".into())?;
+        set("sync-lookahead", "0".into())?;
         set("keyint", cfg.gop.to_string())?;
         set("min-keyint", cfg.gop.to_string())?;
         set("scenecut", "0".into())?;
@@ -93,10 +98,15 @@ impl H264Encoder {
             raw,
             picture,
             output: unsafe { std::mem::zeroed() },
+            packet: Vec::new(),
             #[cfg(test)]
             width: width as i32,
             height: height as i32,
         })
+    }
+
+    pub fn packet(&self) -> &[u8] {
+        &self.packet
     }
 
     #[cfg(test)]
@@ -199,11 +209,11 @@ impl H264Encoder {
             if size < 0 {
                 return Err(format!("x264 encode failed: {size}"));
             }
+            self.packet.clear();
             if size == 0 || nal_count <= 0 {
                 return Ok(None);
             }
 
-            let mut data = Vec::with_capacity(size as usize);
             let mut keyframe = false;
             for i in 0..nal_count {
                 let nal = &*nals.add(i as usize);
@@ -213,13 +223,16 @@ impl H264Encoder {
                     if (nal.i_type & 0x1f) == 5 {
                         keyframe = true;
                     }
-                    data.extend_from_slice(bytes);
+                    self.packet.extend_from_slice(bytes);
                 }
             }
-            if data.is_empty() {
+            if self.packet.is_empty() {
                 return Ok(None);
             }
-            Ok(Some(EncodedFrame { data, keyframe }))
+            Ok(Some(EncodedFrame {
+                keyframe,
+                len: self.packet.len(),
+            }))
         }
     }
 }
@@ -280,7 +293,7 @@ mod tests {
             .unwrap()
             .expect("first frame");
         assert!(frame.keyframe);
-        let types = nal_types(&frame.data);
+        let types = nal_types(enc.packet());
         assert!(types.contains(&7), "missing SPS: {types:?}");
         assert!(types.contains(&8), "missing PPS: {types:?}");
         assert!(types.contains(&5), "missing IDR: {types:?}");
@@ -292,6 +305,6 @@ mod tests {
             .unwrap()
             .expect("forced keyframe");
         assert!(forced.keyframe);
-        assert!(nal_types(&forced.data).contains(&5));
+        assert!(nal_types(enc.packet()).contains(&5));
     }
 }

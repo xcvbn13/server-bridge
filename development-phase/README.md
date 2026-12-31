@@ -18,6 +18,7 @@ halaman detail perangkat.
 | [phase09](phase09.md) | Native Capture Helper Performance | Implemented |
 | [phase10](phase10.md) | Wayland DMA-BUF Capture Pipeline | Implemented |
 | [phase11](phase11.md) | Linux Process Manager | Implemented |
+| [phase12](phase12.md) | Desktop Capture Pointer Separation & Memory/Damage Audit | Partial |
 
 ## Prinsip
 

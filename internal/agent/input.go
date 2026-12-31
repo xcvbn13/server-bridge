@@ -177,7 +177,13 @@ func handleWebRTCInput(channel webrtcDataChannel, data []byte) error {
 	if err != nil {
 		return err
 	}
-	return desktopInput.apply(event)
+	if err := desktopInput.apply(event); err != nil {
+		return err
+	}
+	if event.kind == inputMove {
+		forwardNativePointer(event.x, event.y)
+	}
+	return nil
 }
 
 // handleWebRTCPointer processes the unordered/unreliable pointer channel.
@@ -191,7 +197,11 @@ func handleWebRTCPointer(_ webrtcDataChannel, data []byte) error {
 	if event.kind != inputMove {
 		return fmt.Errorf("pointer channel only accepts move events")
 	}
-	return desktopInput.apply(event)
+	if err := desktopInput.apply(event); err != nil {
+		return err
+	}
+	forwardNativePointer(event.x, event.y)
+	return nil
 }
 
 func writeDesktopClipboard(text string) error {

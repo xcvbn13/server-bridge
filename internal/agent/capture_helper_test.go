@@ -141,6 +141,36 @@ func TestRequestNativeKeyframe(t *testing.T) {
 	}
 }
 
+func TestSendPointerPosition(t *testing.T) {
+	client, server := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+	proc := &captureProcess{ipc: client}
+	done := make(chan []byte, 1)
+	go func() {
+		buf := make([]byte, nativePointerMsgLen)
+		_, _ = io.ReadFull(server, buf)
+		done <- buf
+	}()
+	proc.sendPointerPosition(0.5, 1)
+	got := <-done
+	if string(got[0:4]) != nativePointerEvent {
+		t.Fatalf("magic = %q", got[0:4])
+	}
+	if x := uint16(got[4]) | uint16(got[5])<<8; x != 32768 {
+		t.Fatalf("x = %d", x)
+	}
+	if y := uint16(got[6]) | uint16(got[7])<<8; y != 65535 {
+		t.Fatalf("y = %d", y)
+	}
+	if got := normalizedPointerCoord(-1); got != 0 {
+		t.Fatalf("clamped low = %d", got)
+	}
+	if got := normalizedPointerCoord(2); got != 65535 {
+		t.Fatalf("clamped high = %d", got)
+	}
+}
+
 func TestNativeCaptureDefaultsKeep1080p60(t *testing.T) {
 	settings := defaultWebRTCSettings()
 	args := strings.Join(nativeCaptureArgs("wayland", settings), " ")

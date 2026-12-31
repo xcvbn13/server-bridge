@@ -112,6 +112,12 @@ fn main() {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PointerPos {
+    x: u16,
+    y: u16,
+}
+
 struct CapturedFrame {
     data: Vec<u8>,
     info: FrameInfo,
@@ -119,6 +125,7 @@ struct CapturedFrame {
     capture_time: Duration,
     force_keyframe: bool,
     idle_capture: bool,
+    cursor: Option<PointerPos>,
 }
 
 struct CaptureControl {
@@ -212,6 +219,7 @@ fn run() -> Result<(), String> {
     let mut next = Instant::now();
     let mut idle = false;
     let mut key_requested = false;
+    let mut pointer: Option<PointerPos> = None;
     let mut ipc_buf = Vec::with_capacity(64);
 
     let capture_result: Result<(), String> = loop {
@@ -233,7 +241,7 @@ fn run() -> Result<(), String> {
             ));
         }
 
-        let mut read_buf = [0u8; 64];
+        let mut read_buf = [0u8; 256];
         let n = unsafe {
             libc::recv(
                 read_fd,
@@ -247,15 +255,9 @@ fn run() -> Result<(), String> {
         }
         if n > 0 {
             ipc_buf.extend_from_slice(&read_buf[..n as usize]);
-            while let Some(pos) = ipc_buf
-                .windows(4)
-                .position(|w| w == ipc::REQUEST_KEYFRAME)
-            {
-                key_requested = true;
-                ipc_buf.drain(..pos + 4);
-            }
-            if ipc_buf.len() > 64 {
-                ipc_buf.drain(..ipc_buf.len() - 64);
+            apply_ipc(&mut ipc_buf, &mut key_requested, &mut pointer);
+            if ipc_buf.len() > 4096 {
+                ipc_buf.drain(..ipc_buf.len() - 4096);
             }
         } else {
             let err = std::io::Error::last_os_error();
@@ -274,6 +276,11 @@ fn run() -> Result<(), String> {
             capture_time,
             force_keyframe: key_requested,
             idle_capture: idle,
+            cursor: if cfg.backend == Backend::Wayland {
+                pointer
+            } else {
+                None
+            },
         };
         key_requested = false;
         if ready_tx.send(frame).is_err() {
@@ -306,23 +313,116 @@ fn run() -> Result<(), String> {
     }
 }
 
+fn apply_ipc(buf: &mut Vec<u8>, key_requested: &mut bool, pointer: &mut Option<PointerPos>) {
+    loop {
+        let key_pos = buf.windows(4).position(|w| w == ipc::REQUEST_KEYFRAME);
+        let ptr_pos = buf.windows(4).position(|w| w == ipc::POINTER_EVENT);
+        let (pos, is_pointer) = match (key_pos, ptr_pos) {
+            (Some(k), Some(p)) if p < k => (p, true),
+            (Some(k), Some(_)) => (k, false),
+            (None, Some(p)) => (p, true),
+            (Some(k), None) => (k, false),
+            (None, None) => {
+                if buf.len() > 3 {
+                    buf.drain(..buf.len() - 3);
+                }
+                return;
+            }
+        };
+        if pos > 0 {
+            buf.drain(..pos);
+        }
+        if is_pointer {
+            if buf.len() < ipc::POINTER_LEN {
+                return;
+            }
+            let x = u16::from_le_bytes([buf[4], buf[5]]);
+            let y = u16::from_le_bytes([buf[6], buf[7]]);
+            *pointer = Some(PointerPos { x, y });
+            buf.drain(..ipc::POINTER_LEN);
+        } else {
+            *key_requested = true;
+            buf.drain(..4);
+        }
+    }
+}
+
+const CURSOR_MASK: i64 = 64;
+const CURSOR_LEAD: i64 = 4;
+
+fn cursor_mask(
+    cursor: Option<PointerPos>,
+    width: u32,
+    height: u32,
+) -> Option<(usize, usize, usize, usize)> {
+    let cursor = cursor?;
+    let w = width as i64;
+    let h = height as i64;
+    let cx = ((cursor.x as i64 * w + 32767) / 65535).clamp(0, w);
+    let cy = ((cursor.y as i64 * h + 32767) / 65535).clamp(0, h);
+    let x0 = (cx - CURSOR_LEAD).clamp(0, w) as usize;
+    let y0 = (cy - CURSOR_LEAD).clamp(0, h) as usize;
+    let x1 = (cx - CURSOR_LEAD + CURSOR_MASK).clamp(0, w) as usize;
+    let y1 = (cy - CURSOR_LEAD + CURSOR_MASK).clamp(0, h) as usize;
+    if x0 >= x1 || y0 >= y1 {
+        None
+    } else {
+        Some((x0, y0, x1, y1))
+    }
+}
+
 fn frames_differ(prev: &CapturedFrame, frame: &CapturedFrame) -> bool {
     let a = prev.data.as_slice();
     let b = frame.data.as_slice();
     if a.len() != b.len() {
         return true;
     }
-    let stride = frame.info.stride as usize;
-    if stride > 0 && stride <= a.len() {
-        let mut offset = 0usize;
-        while offset + stride <= a.len() {
-            if a[offset..offset + stride] != b[offset..offset + stride] {
-                return true;
-            }
-            offset += stride * 16;
+    let width = frame.info.width as usize;
+    let height = frame.info.height as usize;
+    let stride = frame.info.stride;
+    if width == 0
+        || height == 0
+        || stride < width * 4
+        || stride != prev.info.stride
+        || stride * height > a.len()
+    {
+        return a != b;
+    }
+    let mut rects = [None; 2];
+    let mut rect_count = 0;
+    for cursor in [prev.cursor, frame.cursor] {
+        if let Some(rect) = cursor_mask(cursor, frame.info.width, frame.info.height) {
+            rects[rect_count] = Some(rect);
+            rect_count += 1;
         }
     }
-    a != b
+    let row_bytes = width * 4;
+    for y in 0..height {
+        let row = y * stride;
+        let mut spans = [(0usize, 0usize); 2];
+        let mut span_count = 0;
+        for rect in rects[..rect_count].iter().flatten() {
+            let (x0, y0, x1, y1) = *rect;
+            if y >= y0 && y < y1 {
+                spans[span_count] = (x0 * 4, x1 * 4);
+                span_count += 1;
+            }
+        }
+        if span_count == 2 && spans[1].0 < spans[0].0 {
+            spans.swap(0, 1);
+        }
+        let mut cursor = 0usize;
+        for &(start, end) in spans[..span_count].iter() {
+            if start > cursor && a[row + cursor..row + start] != b[row + cursor..row + start] {
+                return true;
+            }
+            cursor = cursor.max(end);
+        }
+        if cursor < row_bytes && a[row + cursor..row + row_bytes] != b[row + cursor..row + row_bytes] {
+            return true;
+        }
+    }
+    false
 }
 
 fn encode_loop(
@@ -421,17 +521,17 @@ fn encode_loop(
             stat_convert += convert_time;
             stat_encode += total.saturating_sub(convert_time);
             if let Some(frame) = encoded {
-                if frame.data.len() > u32::MAX as usize {
+                if frame.len > u32::MAX as usize {
                     return Err("encoded frame larger than IPC limit".into());
                 }
                 let header = FrameHeader {
                     flags: if frame.keyframe { FLAG_KEYFRAME } else { 0 },
                     width: out_width,
                     height: out_height,
-                    payload_len: frame.data.len() as u32,
+                    payload_len: frame.len as u32,
                     pts_us: captured_at.duration_since(start).as_micros() as u64,
                 };
-                ipc::write_frame(&mut stream, header, &frame.data)
+                ipc::write_frame(&mut stream, header, encoder.packet())
                     .map_err(|e| format!("write IPC frame: {e}"))?;
                 stream.flush().ok();
                 last_emit = Some(captured_at);
@@ -441,10 +541,12 @@ fn encode_loop(
             }
         } else {
             stat_skipped += 1;
-            let _ = free_tx.send(CaptureControl {
-                buf: frame.data,
-                idle,
-            });
+            if let Some(old) = prev.replace(frame) {
+                let _ = free_tx.send(CaptureControl {
+                    buf: old.data,
+                    idle,
+                });
+            }
         }
 
         if stats_enabled && stat_start.elapsed() >= Duration::from_secs(5) {
@@ -560,6 +662,7 @@ mod tests {
             capture_time: Duration::ZERO,
             force_keyframe: false,
             idle_capture: false,
+            cursor: None,
         }
     }
 
@@ -573,6 +676,39 @@ mod tests {
         let mut unsampled = frame(4, 17, 16);
         unsampled.data[16] = 1;
         assert!(frames_differ(&prev, &unsampled));
+    }
+
+    #[test]
+    fn frames_differ_ignores_cursor_only_changes() {
+        let mut prev = frame(128, 128, 512);
+        prev.cursor = Some(PointerPos { x: 16384, y: 16384 });
+        prev.data[32 * 512 + 32 * 4] = 0xaa;
+        let mut next = frame(128, 128, 512);
+        next.cursor = Some(PointerPos { x: 49151, y: 49151 });
+        next.data[96 * 512 + 96 * 4] = 0xbb;
+        assert!(!frames_differ(&prev, &next));
+        let mut content = next;
+        content.data[10 * 512 + 10 * 4] = 0xcc;
+        assert!(frames_differ(&prev, &content));
+    }
+
+    #[test]
+    fn parses_pointer_and_keyframe_ipc() {
+        let mut buf = Vec::new();
+        let mut key = false;
+        let mut pointer = None;
+        let mut msg = ipc::pointer_event(1000, 2000).to_vec();
+        msg.extend_from_slice(&ipc::REQUEST_KEYFRAME);
+        msg.extend_from_slice(&ipc::pointer_event(3000, 4000));
+        buf.extend_from_slice(&msg[..5]);
+        apply_ipc(&mut buf, &mut key, &mut pointer);
+        assert!(!key);
+        assert_eq!(pointer, None);
+        buf.extend_from_slice(&msg[5..]);
+        apply_ipc(&mut buf, &mut key, &mut pointer);
+        assert!(key);
+        assert_eq!(pointer, Some(PointerPos { x: 3000, y: 4000 }));
+        assert!(buf.is_empty());
     }
 
     #[test]

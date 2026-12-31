@@ -294,7 +294,13 @@ For H.264 sessions on `amd64` and `arm64`, the agent embeds a Rust helper that
 captures Wayland via `zwlr_screencopy_manager_v1` with DMA-BUF (SHM fallback)
 or X11 via MIT-SHM, encodes with `libx264`, and streams framed H.264 directly
 over a local socket. Wayland capture runs in its own thread with an overlapped
-encoder pipeline. This removes the `wf-recorder`/`ffmpeg` process, pipe, and
+encoder pipeline. The agent sends normalized pointer positions to the helper
+over the same IPC socket, and the helper masks the previous/current cursor
+rectangles when comparing frames. This keeps pointer-only movement from
+triggering encodes even though Wayfire `wlr-screencopy` can still embed the
+software cursor with `overlay_cursor=0`; the browser draws the cursor locally.
+Non-cursor changes still encode normally. This removes the
+`wf-recorder`/`ffmpeg` process, pipe, and
 UDP relay from the normal path. Identical frames are skipped, idle capture drops to 10 fps, and a keyframe
 is sent only for the first frame, browser PLI/FIR requests, GOP boundaries, or
 when content resumes after a long idle gap. Set `WEBRTC_CAPTURE_STATS=1` in the
@@ -348,7 +354,7 @@ Server environment variables:
 | `ADMIN_USERNAME` | empty | Initial administrator username. Used only when no users exist. |
 | `ADMIN_PASSWORD` | empty | Initial administrator password; minimum 8 characters. |
 | `MAX_UPLOAD_MB` | `75` | Maximum size of one file upload. Set to `0` to disable the application limit. |
-| `APP_VERSION` | `v0.7.3` | Version text shown in the web UI. Change `APP_VERSION` in `deploy/.env`, then run `docker compose up -d` to apply without rebuilding. |
+| `APP_VERSION` | `v0.7.5` | Version text shown in the web UI. Change `APP_VERSION` in `deploy/.env`, then run `docker compose up -d` to apply without rebuilding. |
 | `STUN_URL` | empty | Comma-separated STUN/STUNS URLs supplied to WebRTC peers. |
 | `TURN_URL` | empty | Comma-separated TURN/TURNS URLs supplied to WebRTC peers. |
 | `TURN_SHARED_SECRET` | empty | coturn `static-auth-secret`; used to mint short-lived per-session TURN credentials. Never sent to browsers. |

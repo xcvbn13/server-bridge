@@ -7,6 +7,16 @@ pub const MAGIC: [u8; 4] = *b"SBCF";
 pub const VERSION: u8 = 1;
 pub const FLAG_KEYFRAME: u8 = 1;
 pub const REQUEST_KEYFRAME: [u8; 4] = *b"SBKR";
+pub const POINTER_EVENT: [u8; 4] = *b"SBPO";
+pub const POINTER_LEN: usize = 8;
+
+pub fn pointer_event(x: u16, y: u16) -> [u8; POINTER_LEN] {
+    let mut out = [0u8; POINTER_LEN];
+    out[0..4].copy_from_slice(&POINTER_EVENT);
+    out[4..6].copy_from_slice(&x.to_le_bytes());
+    out[6..8].copy_from_slice(&y.to_le_bytes());
+    out
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FrameHeader {

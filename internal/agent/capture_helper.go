@@ -35,6 +35,8 @@ const (
 	nativeFrameHeaderLen     = 28
 	maxNativeFramePayload    = 8 << 20
 	nativeKeyframeRequest    = "SBKR"
+	nativePointerEvent       = "SBPO"
+	nativePointerMsgLen      = 8
 )
 
 func captureHelperEnabled() bool {
@@ -157,6 +159,50 @@ func (p *captureProcess) requestNativeKeyframe() {
 	_ = p.ipc.SetWriteDeadline(time.Time{})
 	if err != nil {
 		return
+	}
+}
+
+func normalizedPointerCoord(v float64) uint16 {
+	if v < 0 {
+		v = 0
+	}
+	if v > 1 {
+		v = 1
+	}
+	return uint16(v*65535 + 0.5)
+}
+
+func (p *captureProcess) sendPointerPosition(x, y float64) {
+	if p == nil || p.ipc == nil {
+		return
+	}
+	var msg [nativePointerMsgLen]byte
+	copy(msg[0:4], nativePointerEvent)
+	px := normalizedPointerCoord(x)
+	py := normalizedPointerCoord(y)
+	msg[4] = byte(px)
+	msg[5] = byte(px >> 8)
+	msg[6] = byte(py)
+	msg[7] = byte(py >> 8)
+	p.ipcWriteMu.Lock()
+	defer p.ipcWriteMu.Unlock()
+	_ = p.ipc.SetWriteDeadline(time.Now().Add(200 * time.Millisecond))
+	_, _ = p.ipc.Write(msg[:])
+	_ = p.ipc.SetWriteDeadline(time.Time{})
+}
+
+func forwardNativePointer(x, y float64) {
+	activeCaptureMu.Lock()
+	c := activeCaptureController
+	activeCaptureMu.Unlock()
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	proc := c.proc
+	c.mu.Unlock()
+	if proc != nil {
+		proc.sendPointerPosition(x, y)
 	}
 }
 
