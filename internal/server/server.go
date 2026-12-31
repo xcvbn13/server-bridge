@@ -30,12 +30,18 @@ type Config struct {
 	TURNCredentialTTL time.Duration
 	WebRTCForceTurn   bool
 	WebRTCForceVNC    bool
+	ManagementModules bool
 }
 
-const defaultVersion = "v0.6.0"
+const defaultVersion = "v0.7.0"
 
 func loadConfig() Config {
 	turnTTL := envInt("TURN_TTL", 600)
+	managementModules := envBool("MANAGEMENT_MODULES", true)
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("MANAGEMENT_MODULES"))) {
+	case "off", "no", "disabled":
+		managementModules = false
+	}
 	if turnTTL < 60 {
 		turnTTL = 60
 	}
@@ -55,17 +61,20 @@ func loadConfig() Config {
 		TURNCredentialTTL: time.Duration(turnTTL) * time.Second,
 		WebRTCForceTurn:   envBool("WEBRTC_FORCE_TURN", false),
 		WebRTCForceVNC:    envBool("WEBRTC_FORCE_VNC", false),
+		ManagementModules: managementModules,
 	}
 }
 
 type Server struct {
-	store      *Store
-	hub        *Hub
-	cfg        Config
-	webRTC     *webRTCHub
-	webrtcRate *rateLimiter
-	clipRate   *rateLimiter
-	limitOnce  sync.Once
+	store       *Store
+	hub         *Hub
+	cfg         Config
+	webRTC      *webRTCHub
+	webrtcRate  *rateLimiter
+	clipRate    *rateLimiter
+	serviceRate *rateLimiter
+	dockerRate  *rateLimiter
+	limitOnce   sync.Once
 }
 
 // Run starts the HTTP server. Blocking.
@@ -82,12 +91,14 @@ func Run() {
 	defer store.Close()
 
 	s := &Server{
-		store:      store,
-		hub:        NewHub(),
-		cfg:        cfg,
-		webRTC:     newWebRTCHub(),
-		webrtcRate: newRateLimiter(webrtcTicketRate, webrtcTicketBurst),
-		clipRate:   newRateLimiter(10, 20),
+		store:       store,
+		hub:         NewHub(),
+		cfg:         cfg,
+		webRTC:      newWebRTCHub(),
+		webrtcRate:  newRateLimiter(webrtcTicketRate, webrtcTicketBurst),
+		clipRate:    newRateLimiter(10, 20),
+		serviceRate: newRateLimiter(10.0/60.0, 10),
+		dockerRate:  newRateLimiter(20.0/60.0, 10),
 	}
 	if err := s.seedAdmin(ctx); err != nil {
 		log.Fatalf("seed admin: %v", err)
@@ -141,6 +152,33 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/devices/{id}/clipboard", s.requireUser(s.handleClipboardGet))
 	mux.HandleFunc("POST /api/devices/{id}/clipboard", s.requireUser(s.handleClipboardSet))
 	mux.HandleFunc("GET /api/devices/{id}/latency", s.requireUser(s.handleLatency))
+	mux.HandleFunc("GET /api/devices/{id}/services", s.requireUser(s.handleServicesList))
+	mux.HandleFunc("GET /api/devices/{id}/services/{unit}", s.requireUser(s.handleServiceGet))
+	mux.HandleFunc("GET /api/devices/{id}/services/{unit}/logs", s.requireUser(s.handleServiceLogs))
+	mux.HandleFunc("POST /api/devices/{id}/services/{unit}/action", s.requireUser(s.handleServiceAction))
+	mux.HandleFunc("GET /api/devices/{id}/docker/overview", s.requireUser(s.handleDockerOverview))
+	mux.HandleFunc("GET /api/devices/{id}/docker/containers", s.requireUser(s.handleDockerContainers))
+	mux.HandleFunc("GET /api/devices/{id}/docker/containers/{cid}", s.requireUser(s.handleDockerInspect))
+	mux.HandleFunc("GET /api/devices/{id}/docker/containers/{cid}/logs", s.requireUser(s.handleDockerLogs))
+	mux.HandleFunc("GET /api/devices/{id}/docker/containers/{cid}/stats", s.requireUser(s.handleDockerStats))
+	mux.HandleFunc("POST /api/devices/{id}/docker/containers/{cid}/action", s.requireUser(s.handleDockerAction))
+	mux.HandleFunc("GET /api/devices/{id}/docker/images", s.requireUser(s.handleDockerImages))
+	mux.HandleFunc("GET /api/devices/{id}/docker/images/{iid}", s.requireUser(s.handleDockerImageInspect))
+	mux.HandleFunc("DELETE /api/devices/{id}/docker/images/{iid}", s.requireUser(s.handleDockerImageRemove))
+	mux.HandleFunc("GET /api/devices/{id}/docker/volumes", s.requireUser(s.handleDockerVolumes))
+	mux.HandleFunc("GET /api/devices/{id}/docker/volumes/{name}", s.requireUser(s.handleDockerVolumeInspect))
+	mux.HandleFunc("POST /api/devices/{id}/docker/volumes", s.requireUser(s.handleDockerVolumeCreate))
+	mux.HandleFunc("DELETE /api/devices/{id}/docker/volumes/{name}", s.requireUser(s.handleDockerVolumeRemove))
+	mux.HandleFunc("GET /api/devices/{id}/docker/networks", s.requireUser(s.handleDockerNetworks))
+	mux.HandleFunc("GET /api/devices/{id}/docker/networks/{nid}", s.requireUser(s.handleDockerNetworkInspect))
+	mux.HandleFunc("POST /api/devices/{id}/docker/networks", s.requireUser(s.handleDockerNetworkCreate))
+	mux.HandleFunc("DELETE /api/devices/{id}/docker/networks/{nid}", s.requireUser(s.handleDockerNetworkRemove))
+	mux.HandleFunc("GET /api/devices/{id}/docker/compose", s.requireUser(s.handleDockerComposeList))
+	mux.HandleFunc("GET /api/devices/{id}/docker/compose/{project}", s.requireUser(s.handleDockerComposeGet))
+	mux.HandleFunc("GET /api/devices/{id}/docker/compose/{project}/logs", s.requireUser(s.handleDockerComposeLogs))
+	mux.HandleFunc("POST /api/devices/{id}/docker/compose/{project}/action", s.requireUser(s.handleDockerComposeAction))
+	mux.HandleFunc("GET /api/devices/{id}/logs", s.requireUser(s.handleLogsQuery))
+	mux.HandleFunc("GET /api/devices/{id}/logs/stream", s.requireUser(s.handleLogsStream))
 	mux.HandleFunc("POST /api/devices/{id}/webrtc/session", s.requireUser(s.handleWebRTCSession))
 	mux.HandleFunc("GET /api/devices/{id}/webrtc", s.requireUser(s.handleWebRTC))
 	mux.HandleFunc("GET /api/devices/{id}/{kind}", s.requireUser(s.handleStream))

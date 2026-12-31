@@ -5,49 +5,7 @@ import Layout from '../components/Layout'
 import Copy from '../components/Copy'
 import InstallCommand from '../components/InstallCommand'
 import Icon from '../components/Icons'
-
-function ago(ts: string | null) {
-  if (!ts) return 'never'
-  const s = Math.max(0, (Date.now() - new Date(ts).getTime()) / 1000)
-  if (s < 60) return `${Math.round(s)}s ago`
-  if (s < 3600) return `${Math.round(s / 60)}m ago`
-  if (s < 86400) return `${Math.round(s / 3600)}h ago`
-  return `${Math.round(s / 86400)}d ago`
-}
-
-function bytes(n: number) {
-  if (!n) return '—'
-  const units = ['B', 'KB', 'MB', 'GB', 'TB']
-  let i = 0
-  while (n >= 1024 && i < units.length - 1) {
-    n /= 1024
-    i++
-  }
-  return `${n.toFixed(n < 10 && i > 0 ? 1 : 0)}${units[i]}`
-}
-
-function usage(used: number, total: number) {
-  return total > 0 ? Math.min(100, (used / total) * 100) : 0
-}
-
-function uptime(sec: number) {
-  const d = Math.floor(sec / 86400)
-  const h = Math.floor((sec % 86400) / 3600)
-  const m = Math.floor((sec % 3600) / 60)
-  if (d > 0) return `${d}d ${h}h`
-  if (h > 0) return `${h}h ${m}m`
-  return `${m}m`
-}
-
-function Stat({ label, value, pct }: { label: string; value: string; pct: number }) {
-  return (
-    <div className="metric">
-      <span>{label}</span>
-      <b>{value}</b>
-      <div className="usage-bar"><span style={{ width: `${Math.min(100, Math.max(0, pct))}%` }} /></div>
-    </div>
-  )
-}
+import { ago, bytes, Stat, uptime, usage } from '../deviceFormat'
 
 type Filter = 'all' | 'online' | 'offline'
 
@@ -89,29 +47,6 @@ export default function Devices({ user, onLogout }: { user: User; onLogout: () =
     try {
       const r = await api<{ token: string }>('/api/join-tokens', { method: 'POST', body: '{}' })
       setToken(r.token)
-    } catch (e) {
-      setErr((e as Error).message)
-    }
-  }
-
-  async function rename(d: Device) {
-    setErr('')
-    const name = prompt('Device name', d.name)?.trim()
-    if (!name || name === d.name) return
-    try {
-      await api(`/api/devices/${d.id}`, { method: 'PATCH', body: JSON.stringify({ name }) })
-      load()
-    } catch (e) {
-      setErr((e as Error).message)
-    }
-  }
-
-  async function remove(d: Device) {
-    setErr('')
-    if (!confirm(`Delete "${d.name}"? The Pi has to be enrolled again to reconnect.`)) return
-    try {
-      await api(`/api/devices/${d.id}`, { method: 'DELETE' })
-      load()
     } catch (e) {
       setErr((e as Error).message)
     }
@@ -235,40 +170,39 @@ export default function Devices({ user, onLogout }: { user: User; onLogout: () =
             <div className="grid">
               {shown.map((d) => (
                 <div key={d.id} className="card device">
-                  <div className="device-head">
-                    <strong className="device-name">{d.name}</strong>
-                    <div className="spacer" />
-                    <span className={d.online ? 'pill on' : 'pill off'}>
-                      <span className={d.online ? 'dot on' : 'dot off'} />
-                      {d.online ? 'online' : 'offline'}
-                    </span>
-                  </div>
-                  <p className="device-meta">{d.hostname || 'unknown host'} · {d.os || 'unknown os'}</p>
-                  {d.online && metrics[d.id] ? (() => {
-                    const m = metrics[d.id]
-                    return (
-                      <>
-                        <div className="metrics">
-                          <Stat label="CPU" value={`${m.cpu_percent.toFixed(0)}%`} pct={m.cpu_percent} />
-                          <Stat label="RAM" value={`${usage(m.mem_used, m.mem_total).toFixed(0)}%`} pct={usage(m.mem_used, m.mem_total)} />
-                          <Stat label="Disk" value={`${usage(m.disk_used, m.disk_total).toFixed(0)}%`} pct={usage(m.disk_used, m.disk_total)} />
-                          <Stat label="Temp" value={m.temp_c ? `${m.temp_c.toFixed(0)}°C` : '—'} pct={m.temp_c} />
-                        </div>
-                        <p className="device-foot">
-                          {bytes(m.mem_used)}/{bytes(m.mem_total)} RAM · swap {m.swap_total ? `${usage(m.swap_used, m.swap_total).toFixed(0)}%` : 'off'} · up {uptime(m.uptime_sec)}
-                        </p>
-                      </>
-                    )
-                  })() : (
-                    <p className="device-foot">last seen {ago(d.last_seen)}</p>
-                  )}
-                  <div className="row card-actions">
-                    {d.can_manage && (
-                      <>
-                        <button className="ghost" onClick={() => rename(d)}>Rename</button>
-                        <button className="ghost danger" onClick={() => remove(d)}>Delete</button>
-                      </>
+                  <div className="device-main">
+                    <div className="device-head">
+                      <strong className="device-name">{d.name}</strong>
+                      <div className="spacer" />
+                      <span className={d.online ? 'pill on' : 'pill off'}>
+                        <span className={d.online ? 'dot on' : 'dot off'} />
+                        {d.online ? 'online' : 'offline'}
+                      </span>
+                    </div>
+                    <p className="device-meta">{d.hostname || 'unknown host'} · {d.os || 'unknown os'}</p>
+                    {d.online && metrics[d.id] ? (() => {
+                      const m = metrics[d.id]
+                      return (
+                        <>
+                          <div className="metrics">
+                            <Stat label="CPU" value={`${m.cpu_percent.toFixed(0)}%`} pct={m.cpu_percent} />
+                            <Stat label="RAM" value={`${usage(m.mem_used, m.mem_total).toFixed(0)}%`} pct={usage(m.mem_used, m.mem_total)} />
+                            <Stat label="Disk" value={`${usage(m.disk_used, m.disk_total).toFixed(0)}%`} pct={usage(m.disk_used, m.disk_total)} />
+                            <Stat label="Temp" value={m.temp_c ? `${m.temp_c.toFixed(0)}°C` : '—'} pct={m.temp_c} />
+                          </div>
+                          <p className="device-foot">
+                            {bytes(m.mem_used)}/{bytes(m.mem_total)} RAM · swap {m.swap_total ? `${usage(m.swap_used, m.swap_total).toFixed(0)}%` : 'off'} · up {uptime(m.uptime_sec)}
+                          </p>
+                        </>
+                      )
+                    })() : (
+                      <p className="device-foot">last seen {ago(d.last_seen)}</p>
                     )}
+                    <Link className="device-detail-link" to={`/devices/${d.id}/details`} aria-label={`Detail ${d.name}`}>
+                      <span>Detail</span>
+                    </Link>
+                  </div>
+                  <div className="row card-actions">
                     <div className="actions-right">
                       {d.online && (
                         <>

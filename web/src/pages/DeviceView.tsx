@@ -1327,6 +1327,21 @@ export default function DeviceView() {
     if (ok) focusRemote()
   }
 
+  const statusTone = status.includes('connected')
+    ? 'ok'
+    : status.includes('offline') || status.includes('not found') || status.includes('error')
+      ? 'bad'
+      : status === 'loading'
+        ? 'idle'
+        : 'warn'
+  const statusDetails = [
+    status,
+    latency && `server→agent ${latency.server_agent_ms}ms`,
+    transport,
+    transport === 'webrtc' && rtcStats &&
+      `RTT ${rtcStats.rttMs}ms · loss ${rtcStats.lossPct}% · ${rtcStats.bitrateKbps}kbps · drop ${rtcStats.framesDropped} · ICE ${rtcStats.candidate}`,
+  ].filter(Boolean).join(' · ')
+
   return (
     <div className="page device-page" ref={pageRef}>
       <header className="bar">
@@ -1379,45 +1394,13 @@ export default function DeviceView() {
         </button>
         <Link to={`/devices/${id}/terminal`} className="bar-link"><Icon name="terminal" size={15} />Terminal</Link>
         <Link to={`/devices/${id}/files`} className="bar-link"><Icon name="folder" size={15} />Files</Link>
-        <span className="bar-status">
-          {note || status}
-          {latency && ` · server→agent ${latency.server_agent_ms}ms`}
-          {` · ${transport}`}
-          {transport === 'webrtc' && rtcStats &&
-            ` · RTT ${rtcStats.rttMs}ms · loss ${rtcStats.lossPct}% · ${rtcStats.bitrateKbps}kbps · drop ${rtcStats.framesDropped} · ICE ${rtcStats.candidate}`}
+        <span className={`bar-status tone-${statusTone}`} title={statusDetails} aria-label={statusDetails}>
+          <span className="status-dot" aria-hidden="true" />
+          {status}
         </span>
       </header>
       <div className="screen" ref={screen} />
-      {full && (
-        <div className="desk-overlay">
-          <button type="button" className="desk-btn" disabled={!device?.online} onClick={copyFromRemote}>
-            Copy remote
-          </button>
-          <button type="button" className="desk-btn" onClick={() => pasteToRemote('app')} title="Paste to normal apps (Ctrl+V)">
-            Paste local
-          </button>
-          <button
-            type="button"
-            className="desk-btn"
-            onClick={() => pasteToRemote('terminal')}
-            title="Paste into terminals (Ctrl+Shift+V)"
-          >
-            Paste terminal
-          </button>
-          <button
-            type="button"
-            className="desk-btn"
-            onClick={() => pasteToRemote('insert')}
-            title="Paste using Shift+Insert"
-          >
-            Shift+Insert
-          </button>
-          <button type="button" className="desk-btn" onClick={toggleFullscreen}>
-            Exit fullscreen
-          </button>
-        </div>
-      )}
-      {full && note && <div className="desk-toast" role="status">{note}</div>}
+      {note && <div className="desk-toast" role="status">{note}</div>}
     </div>
   )
 }
