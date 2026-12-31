@@ -20,6 +20,7 @@ pub struct H264Encoder {
     raw: *mut x264_t,
     picture: x264_picture_t,
     output: x264_picture_t,
+    #[cfg(test)]
     width: i32,
     height: i32,
 }
@@ -92,11 +93,13 @@ impl H264Encoder {
             raw,
             picture,
             output: unsafe { std::mem::zeroed() },
+            #[cfg(test)]
             width: width as i32,
             height: height as i32,
         })
     }
 
+    #[cfg(test)]
     pub fn encode(
         &mut self,
         y: &[u8],
@@ -136,7 +139,47 @@ impl H264Encoder {
                     cw,
                 );
             }
+        }
+        self.encode_picture(force_keyframe, pts)
+    }
 
+    /// Convert directly into x264's picture planes, avoiding an extra full-frame copy.
+    pub fn encode_with<F>(
+        &mut self,
+        force_keyframe: bool,
+        pts: i64,
+        fill: F,
+    ) -> Result<Option<EncodedFrame>, String>
+    where
+        F: FnOnce(
+            &mut [u8],
+            usize,
+            &mut [u8],
+            usize,
+            &mut [u8],
+            usize,
+        ) -> Result<(), String>,
+    {
+        let h = self.height as usize;
+        let ch = (h + 1) / 2;
+        unsafe {
+            let stride_y = self.picture.img.i_stride[0] as usize;
+            let stride_u = self.picture.img.i_stride[1] as usize;
+            let stride_v = self.picture.img.i_stride[2] as usize;
+            let y = std::slice::from_raw_parts_mut(self.picture.img.plane[0], stride_y * h);
+            let u = std::slice::from_raw_parts_mut(self.picture.img.plane[1], stride_u * ch);
+            let v = std::slice::from_raw_parts_mut(self.picture.img.plane[2], stride_v * ch);
+            fill(y, stride_y, u, stride_u, v, stride_v)?;
+        }
+        self.encode_picture(force_keyframe, pts)
+    }
+
+    fn encode_picture(
+        &mut self,
+        force_keyframe: bool,
+        pts: i64,
+    ) -> Result<Option<EncodedFrame>, String> {
+        unsafe {
             self.picture.i_pts = pts;
             self.picture.i_type = if force_keyframe {
                 X264_TYPE_IDR as i32

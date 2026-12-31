@@ -157,7 +157,7 @@ ADMIN_USERNAME=admin
 ADMIN_PASSWORD=use-a-long-admin-password
 ALLOW_REGISTRATION=false
 MAX_UPLOAD_MB=75
-APP_VERSION=v0.7.0
+APP_VERSION=v0.7.1
 # ICE/TURN values from the WebRTC and TURN section below.
 STUN_URL=stun:bridge.example.com:3478
 TURN_URL=turn:bridge.example.com:3478?transport=udp,turn:bridge.example.com:3478?transport=tcp,turns:bridge.example.com:443?transport=tcp
@@ -294,8 +294,11 @@ For H.264 sessions on `amd64` and `arm64`, the agent embeds a Rust helper that
 captures Wayland via `zwlr_screencopy_manager_v1` or X11 via MIT-SHM, encodes
 with `libx264`, and streams framed H.264 directly over a local socket. This
 removes the `wf-recorder`/`ffmpeg` process, pipe, and UDP relay from the normal
-path. Identical frames are skipped and a keyframe is forced at least once per
-second.
+path. Identical frames are skipped, idle capture drops to 10 fps, and a keyframe
+is sent only for the first frame, browser PLI/FIR requests, GOP boundaries, or
+when content resumes after a long idle gap. Set `WEBRTC_CAPTURE_STATS=1` in the
+agent service environment to log CPU, capture, conversion, and encode timings to
+the journal every 5 seconds.
 
 The helper is on by default. Set `WEBRTC_CAPTURE_HELPER=0` (or `false`, `off`,
 `no`, `legacy`) and restart the agent to use the legacy path as a kill switch:
@@ -344,7 +347,7 @@ Server environment variables:
 | `ADMIN_USERNAME` | empty | Initial administrator username. Used only when no users exist. |
 | `ADMIN_PASSWORD` | empty | Initial administrator password; minimum 8 characters. |
 | `MAX_UPLOAD_MB` | `75` | Maximum size of one file upload. Set to `0` to disable the application limit. |
-| `APP_VERSION` | `v0.7.0` | Version text shown in the web UI. Change `APP_VERSION` in `deploy/.env`, then run `docker compose up -d` to apply without rebuilding. |
+| `APP_VERSION` | `v0.7.1` | Version text shown in the web UI. Change `APP_VERSION` in `deploy/.env`, then run `docker compose up -d` to apply without rebuilding. |
 | `STUN_URL` | empty | Comma-separated STUN/STUNS URLs supplied to WebRTC peers. |
 | `TURN_URL` | empty | Comma-separated TURN/TURNS URLs supplied to WebRTC peers. |
 | `TURN_SHARED_SECRET` | empty | coturn `static-auth-secret`; used to mint short-lived per-session TURN credentials. Never sent to browsers. |

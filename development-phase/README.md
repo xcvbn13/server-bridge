@@ -15,6 +15,7 @@ halaman detail perangkat.
 | [phase06](phase06.md) | Docker Compose Management | Implemented |
 | [phase07](phase07.md) | Log Explorer Core | Implemented |
 | [phase08](phase08.md) | Log Explorer Live Streaming & Hardening | Implemented |
+| [phase09](phase09.md) | Native Capture Helper Performance | Implemented |
 
 ## Prinsip
 

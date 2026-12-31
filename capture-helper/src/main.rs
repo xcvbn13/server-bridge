@@ -30,6 +30,7 @@ struct Config {
     scale: u32,
     gop: u32,
     threads: u32,
+    idle_fps: u32,
 }
 
 impl Config {
@@ -42,6 +43,7 @@ impl Config {
             scale: 100,
             gop: 120,
             threads: 4,
+            idle_fps: 10,
         };
         let mut backend_set = false;
         let mut iter = args.into_iter();
@@ -65,6 +67,7 @@ impl Config {
                 "--scale" => cfg.scale = parse_num(&value()?, "--scale")?,
                 "--gop" => cfg.gop = parse_num(&value()?, "--gop")?,
                 "--threads" => cfg.threads = parse_num(&value()?, "--threads")?,
+                "--idle-fps" => cfg.idle_fps = parse_num(&value()?, "--idle-fps")?,
                 other => return Err(format!("unknown argument {other}")),
             }
         }
@@ -88,6 +91,9 @@ impl Config {
         }
         if !(1..=64).contains(&cfg.threads) {
             return Err("threads out of range".into());
+        }
+        if cfg.idle_fps == 0 || cfg.idle_fps > cfg.fps {
+            return Err("idle-fps out of range".into());
         }
         Ok(cfg)
     }
@@ -131,29 +137,48 @@ fn run() -> Result<(), String> {
     let mut key_requested = false;
     let mut ipc_buf = Vec::with_capacity(64);
 
+    let stats_enabled = std::env::var("WEBRTC_CAPTURE_STATS")
+        .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
+        .unwrap_or(false);
+    let active_interval = Duration::from_secs_f64(1.0 / cfg.fps as f64);
+    let idle_interval = Duration::from_secs_f64(1.0 / cfg.idle_fps as f64);
+    const IDLE_AFTER_UNCHANGED: u32 = 4;
+
     let start = Instant::now();
-    let interval = Duration::from_secs_f64(1.0 / cfg.fps as f64);
-    let keepalive = Duration::from_millis(1000);
     let mut next = start;
+    let mut idle = false;
+    let mut unchanged_frames = 0u32;
     let mut frame_buf = Vec::new();
     let mut prev_buf = Vec::new();
     let mut have_prev = false;
     let mut last_emit: Option<Instant> = None;
     let mut pts: i64 = 0;
 
+    let mut stat_start = Instant::now();
+    let mut stat_cpu_start = process_cpu_time();
+    let mut stat_captures = 0u64;
+    let mut stat_emitted = 0u64;
+    let mut stat_skipped = 0u64;
+    let mut stat_idle = 0u64;
+    let mut stat_capture = Duration::ZERO;
+    let mut stat_convert = Duration::ZERO;
+    let mut stat_encode = Duration::ZERO;
+
     loop {
+        let capture_start = Instant::now();
         let info = capturer.capture(&mut frame_buf)?;
+        stat_capture += capture_start.elapsed();
+        stat_captures += 1;
+        if idle {
+            stat_idle += 1;
+        }
         if info.width != src_width || info.height != src_height {
             return Err(format!(
                 "capture size changed {}x{} -> {}x{}",
                 src_width, src_height, info.width, info.height
             ));
         }
-        let now = Instant::now();
         let changed = !have_prev || frame_buf.as_slice() != prev_buf.as_slice();
-        let keepalive_due = last_emit
-            .map(|t| now.duration_since(t) >= keepalive)
-            .unwrap_or(true);
 
         let mut read_buf = [0u8; 64];
         let n = unsafe {
@@ -189,10 +214,44 @@ fn run() -> Result<(), String> {
             }
         }
 
-        if changed || keepalive_due || key_requested {
-            let force_keyframe = !have_prev || keepalive_due || key_requested;
-            let (y, u, v) = converter.convert(&frame_buf, info.stride, info.format)?;
-            let encoded = encoder.encode(y, u, v, force_keyframe, pts)?;
+        let was_idle = idle;
+        if changed || key_requested {
+            idle = false;
+            unchanged_frames = 0;
+        } else if !idle {
+            unchanged_frames += 1;
+            if unchanged_frames >= IDLE_AFTER_UNCHANGED {
+                idle = true;
+            }
+        }
+
+        if changed || key_requested {
+            let now = Instant::now();
+            let keyframe_gap_due = last_emit
+                .map(|t| now.duration_since(t) >= Duration::from_secs(2))
+                .unwrap_or(false);
+            let force_keyframe = !have_prev || key_requested || keyframe_gap_due;
+            let mut convert_time = Duration::ZERO;
+            let encode_start = Instant::now();
+            let encoded = encoder.encode_with(force_keyframe, pts, |y, ys, u, us, v, vs| {
+                let t = Instant::now();
+                let res = converter.convert_into(
+                    &frame_buf,
+                    info.stride,
+                    info.format,
+                    y,
+                    ys,
+                    u,
+                    us,
+                    v,
+                    vs,
+                );
+                convert_time = t.elapsed();
+                res
+            })?;
+            let total = encode_start.elapsed();
+            stat_convert += convert_time;
+            stat_encode += total.saturating_sub(convert_time);
             if let Some(frame) = encoded {
                 if frame.data.len() > u32::MAX as usize {
                     return Err("encoded frame larger than IPC limit".into());
@@ -212,17 +271,82 @@ fn run() -> Result<(), String> {
                 last_emit = Some(now);
                 pts += 1;
                 key_requested = false;
+                stat_emitted += 1;
+            } else {
+                stat_skipped += 1;
             }
+        } else {
+            stat_skipped += 1;
         }
 
-        next += interval;
+        if stats_enabled && stat_start.elapsed() >= Duration::from_secs(5) {
+            let stats_now = Instant::now();
+            let elapsed = stats_now.duration_since(stat_start).as_secs_f64().max(0.001);
+            let cpu_secs = process_cpu_time()
+                .saturating_sub(stat_cpu_start)
+                .as_secs_f64();
+            let capture_ms = if stat_captures > 0 {
+                stat_capture.as_secs_f64() * 1000.0 / stat_captures as f64
+            } else {
+                0.0
+            };
+            let convert_ms = if stat_emitted > 0 {
+                stat_convert.as_secs_f64() * 1000.0 / stat_emitted as f64
+            } else {
+                0.0
+            };
+            let encode_ms = if stat_emitted > 0 {
+                stat_encode.as_secs_f64() * 1000.0 / stat_emitted as f64
+            } else {
+                0.0
+            };
+            eprintln!(
+                "server-bridge-capture stats: cpu_pct={:.1} capture_fps={:.1} encode_fps={:.1} emitted={} skipped={} idle_captures={} capture_ms={:.2} convert_ms={:.2} encode_ms={:.2}",
+                cpu_secs * 100.0 / elapsed,
+                stat_captures as f64 / elapsed,
+                stat_emitted as f64 / elapsed,
+                stat_emitted,
+                stat_skipped,
+                stat_idle,
+                capture_ms,
+                convert_ms,
+                encode_ms
+            );
+            stat_start = stats_now;
+            stat_cpu_start = process_cpu_time();
+            stat_captures = 0;
+            stat_emitted = 0;
+            stat_skipped = 0;
+            stat_idle = 0;
+            stat_capture = Duration::ZERO;
+            stat_convert = Duration::ZERO;
+            stat_encode = Duration::ZERO;
+        }
+
+        let interval = if idle { idle_interval } else { active_interval };
         let after = Instant::now();
+        if idle != was_idle {
+            next = after + interval;
+        } else {
+            next += interval;
+            if next <= after {
+                next = after + interval;
+            }
+        }
         if next > after {
             std::thread::sleep(next - after);
-        } else {
-            next = after;
         }
     }
+}
+
+fn process_cpu_time() -> Duration {
+    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+    if unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) } != 0 {
+        return Duration::ZERO;
+    }
+    let secs = usage.ru_utime.tv_sec as i64 + usage.ru_stime.tv_sec as i64;
+    let usecs = usage.ru_utime.tv_usec as u64 + usage.ru_stime.tv_usec as u64;
+    Duration::from_secs(secs.max(0) as u64) + Duration::from_micros(usecs)
 }
 
 #[cfg(test)]
@@ -247,6 +371,8 @@ mod tests {
                 "60",
                 "--threads",
                 "2",
+                "--idle-fps",
+                "5",
             ]
             .into_iter()
             .map(String::from),
@@ -257,6 +383,14 @@ mod tests {
         assert_eq!(cfg.scale, 50);
         assert_eq!(cfg.bitrate_kbps, 8000);
         assert_eq!(cfg.crf, 18);
+        assert_eq!(cfg.idle_fps, 5);
+    }
+
+    #[test]
+    fn reads_process_cpu_time() {
+        let first = process_cpu_time();
+        let second = process_cpu_time();
+        assert!(second >= first);
     }
 
     #[test]
@@ -268,6 +402,10 @@ mod tests {
         .is_err());
         assert!(Config::parse(
             ["--backend".to_string(), "x11".to_string(), "--scale".to_string(), "5".to_string()]
+        )
+        .is_err());
+        assert!(Config::parse(
+            ["--backend".to_string(), "x11".to_string(), "--fps".to_string(), "30".to_string(), "--idle-fps".to_string(), "60".to_string()]
         )
         .is_err());
     }

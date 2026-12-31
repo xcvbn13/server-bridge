@@ -160,15 +160,40 @@ func (p *captureProcess) requestNativeKeyframe() {
 	}
 }
 
+func nativeCaptureThreads() int {
+	n := runtime.NumCPU()
+	switch {
+	case n <= 1:
+		return 1
+	case n <= 4:
+		return 2
+	case n <= 6:
+		return 3
+	default:
+		return 4
+	}
+}
+
+func nativeIdleFPS(fps int) int {
+	if fps <= 0 {
+		fps = defaultWebRTCFPS
+	}
+	if fps < 10 {
+		return fps
+	}
+	return 10
+}
+
 func nativeCaptureArgs(backend string, settings webRTCSettings) []string {
 	settings = normalizeWebRTCSettings(settings)
 	bitrate, crf := webRTCQuality(settings.Quality, "h264")
 	return []string{
 		"--backend", backend,
 		"--fps", strconv.Itoa(settings.FPS),
+		"--idle-fps", strconv.Itoa(nativeIdleFPS(settings.FPS)),
 		"--scale", strconv.Itoa(settings.Scale),
 		"--gop", strconv.Itoa(settings.FPS * 2),
-		"--threads", "4",
+		"--threads", strconv.Itoa(nativeCaptureThreads()),
 		"--bitrate", strconv.Itoa(bitrate),
 		"--crf", strconv.Itoa(crf),
 	}

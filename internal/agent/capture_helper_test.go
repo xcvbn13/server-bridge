@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -104,7 +105,7 @@ func TestNativeCaptureArgs(t *testing.T) {
 	for _, arg := range args {
 		joined += arg + " "
 	}
-	for _, want := range []string{"--backend wayland", "--fps 30", "--scale 50", "--gop 60", "--threads 4"} {
+	for _, want := range []string{"--backend wayland", "--fps 30", "--idle-fps 10", "--scale 50", "--gop 60", "--threads " + strconv.Itoa(nativeCaptureThreads())} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("args %q missing %q", joined, want)
 		}
@@ -137,5 +138,20 @@ func TestRequestNativeKeyframe(t *testing.T) {
 	proc.requestNativeKeyframe()
 	if got := string(<-done); got != nativeKeyframeRequest {
 		t.Fatalf("request = %q", got)
+	}
+}
+
+func TestNativeCaptureDefaultsKeep1080p60(t *testing.T) {
+	settings := defaultWebRTCSettings()
+	args := strings.Join(nativeCaptureArgs("wayland", settings), " ")
+	for _, want := range []string{"--fps 60", "--scale 100", "--idle-fps 10"} {
+		if !strings.Contains(args, want) {
+			t.Fatalf("default args %q missing %q", args, want)
+		}
+	}
+	for fps, want := range map[int]int{0: 10, 5: 5, 30: 10, 60: 10} {
+		if got := nativeIdleFPS(fps); got != want {
+			t.Fatalf("idle fps for %d = %d, want %d", fps, got, want)
+		}
 	}
 }
