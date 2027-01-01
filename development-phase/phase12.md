@@ -12,11 +12,12 @@ peluang penghematan RAM/damage region tanpa menurunkan target 1080p60.
   `capture_output(0, ...)`, tetapi Wayfire 0.7.5 tetap menyertakan software
   cursor di frame. Agent mengirim posisi pointer ternormalisasi (`SBPO`) lewat
   IPC helper, termasuk posisi terakhir saat helper dimulai; helper menghapus
-  piksel software cursor dengan buffer background bersih dan riwayat kotak
-  kursor terbaru sebelum membandingkan frame, sehingga perubahan kursor saja
-  tidak memicu encode. Kotak yang kontennya berubah di-inpaint dari frame
-  terkini agar tidak menahan patch background lama. Perubahan konten di luar
-  area kursor tetap encode normal.
+  piksel software cursor dengan buffer background bersih, posisi kursor
+  terbaru, dan bentuk glyph kursor (diambil dari tema Xcursor lalu disesuaikan
+  dari frame), sehingga perubahan kursor saja tidak memicu encode. Hanya
+  piksel glyph kursor yang diganti atau di-inpaint lokal; konten yang berubah
+  dekat atau di bawah pointer tetap memakai frame terkini. Perubahan konten di
+  luar area kursor tetap encode normal.
 - x264 dibuat eksplisit low-memory: `ref=1`, tanpa B-frame/lookahead, dan buffer
   paket H.264 dipakai ulang antar-frame.
 - Audit damage region dan memory dilakukan terhadap Wayfire, wlr-screencopy v3,

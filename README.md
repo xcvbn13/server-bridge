@@ -340,12 +340,13 @@ encoder pipeline.
 
 The agent sends normalized pointer positions to the helper over the same IPC
 socket. The helper removes Wayfire's embedded software cursor from captured
-frames using a clean-background buffer and recent cursor rectangles, so
+frames using a clean-background buffer, recent cursor positions, and the cursor
+glyph shape (seeded from the Xcursor theme and refined from frames), so
 pointer-only movement does not trigger encodes even though
 `wlr-screencopy` can still embed the software cursor with `overlay_cursor=0`;
-the browser draws the cursor locally. When content inside those rectangles
-changes, the helper refreshes it from the current frame instead of restoring a
-stale background patch. Non-cursor changes still encode normally.
+the browser draws the cursor locally. Only cursor glyph pixels are replaced or
+locally inpainted; content changing near or under the pointer stays current.
+Non-cursor changes still encode normally.
 
 The helper removes the `wf-recorder`/`ffmpeg` process, pipe, and UDP relay from
 the normal path. Identical frames are skipped, idle capture drops to 10 fps,

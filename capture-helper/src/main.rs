@@ -129,11 +129,20 @@ struct CapturedFrame {
     cursor_events: Vec<PointerPos>,
 }
 
+const CURSOR_MASK: i64 = 36;
+const CURSOR_LEAD: i64 = 12;
+const CURSOR_SHAPE_MAX_PIXELS: usize = 300;
+
 #[derive(Default)]
 struct CursorScrubber {
     recent: Vec<(PointerPos, u8)>,
     bg: Vec<u8>,
     known: Vec<u8>,
+    shape: Vec<u8>,
+    shape_candidate: Vec<u8>,
+    candidate_pos: Option<PointerPos>,
+    has_shape: bool,
+    has_candidate: bool,
     width: u32,
     height: u32,
     stride: usize,
@@ -379,8 +388,90 @@ fn apply_ipc(
     }
 }
 
-const CURSOR_MASK: i64 = 36;
-const CURSOR_LEAD: i64 = 8;
+fn cursor_pixel(cursor: PointerPos, width: u32, height: u32) -> (i64, i64) {
+    let w = width as i64;
+    let h = height as i64;
+    (
+        ((cursor.x as i64 * w + 32767) / 65535).clamp(0, w),
+        ((cursor.y as i64 * h + 32767) / 65535).clamp(0, h),
+    )
+}
+
+fn xcursor_shape(data: &[u8], target: u32) -> Option<Vec<u8>> {
+    let read = |offset: usize| -> Option<u32> {
+        Some(u32::from_le_bytes(data.get(offset..offset + 4)?.try_into().ok()?))
+    };
+    if data.get(0..4)? != b"Xcur" {
+        return None;
+    }
+    let ntoc = read(12)? as usize;
+    let mut best: Option<(u32, usize)> = None;
+    for i in 0..ntoc {
+        let pos = 16 + i * 12;
+        let kind = read(pos)?;
+        let subtype = read(pos + 4)?;
+        let offset = read(pos + 8)? as usize;
+        if kind != 0xfffd0002 || offset + 36 > data.len() {
+            continue;
+        }
+        let diff = subtype.abs_diff(target);
+        if best.map_or(true, |(d, _)| diff < d) {
+            best = Some((diff, offset));
+        }
+    }
+    let (_, offset) = best?;
+    let width = read(offset + 16)? as usize;
+    let height = read(offset + 20)? as usize;
+    let xhot = read(offset + 24)? as i64;
+    let yhot = read(offset + 28)? as i64;
+    if width == 0 || height == 0 || width > 64 || height > 64 {
+        return None;
+    }
+    let mut mask = vec![0u8; (CURSOR_MASK * CURSOR_MASK) as usize];
+    let mut any = false;
+    for y in 0..height {
+        for x in 0..width {
+            let off = offset + 36 + (y * width + x) * 4;
+            let pixel = read(off)?;
+            if pixel >> 24 == 0 {
+                continue;
+            }
+            let sx = x as i64 - xhot + CURSOR_LEAD;
+            let sy = y as i64 - yhot + CURSOR_LEAD;
+            if (0..CURSOR_MASK).contains(&sx) && (0..CURSOR_MASK).contains(&sy) {
+                mask[(sy * CURSOR_MASK + sx) as usize] = 1;
+                any = true;
+            }
+        }
+    }
+    any.then_some(mask)
+}
+
+fn theme_cursor_shape() -> Option<Vec<u8>> {
+    let theme = std::env::var("XCURSOR_THEME").unwrap_or_else(|_| "Adwaita".into());
+    let size = std::env::var("XCURSOR_SIZE")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(24);
+    let mut bases: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(home) = std::env::var("HOME") {
+        bases.push(std::path::PathBuf::from(&home).join(".icons"));
+        bases.push(std::path::PathBuf::from(home).join(".local/share/icons"));
+    }
+    bases.push("/usr/share/icons".into());
+    bases.push("/usr/local/share/icons".into());
+    for base in bases {
+        for name in ["left_ptr", "default"] {
+            let path = base.join(&theme).join("cursors").join(name);
+            if let Ok(data) = std::fs::read(path) {
+                if let Some(mask) = xcursor_shape(&data, size) {
+                    return Some(mask);
+                }
+            }
+        }
+    }
+    None
+}
 
 fn cursor_mask(
     cursor: Option<PointerPos>,
@@ -390,8 +481,7 @@ fn cursor_mask(
     let cursor = cursor?;
     let w = width as i64;
     let h = height as i64;
-    let cx = ((cursor.x as i64 * w + 32767) / 65535).clamp(0, w);
-    let cy = ((cursor.y as i64 * h + 32767) / 65535).clamp(0, h);
+    let (cx, cy) = cursor_pixel(cursor, width, height);
     let x0 = (cx - CURSOR_LEAD).clamp(0, w) as usize;
     let y0 = (cy - CURSOR_LEAD).clamp(0, h) as usize;
     let x1 = (cx - CURSOR_LEAD + CURSOR_MASK).clamp(0, w) as usize;
@@ -475,30 +565,47 @@ fn inpaint_unknown(
     let (x0, y0, x1, y1) = rect;
     let width = frame.info.width as usize;
     let stride = frame.info.stride;
-    let span = (x1 - x0 + 1) as u32;
     for y in y0..y1 {
-        let left = if x0 > 0 {
-            read_pixel(&frame.data, stride, x0 - 1, y)
-        } else if x1 < width {
-            read_pixel(&frame.data, stride, x1, y)
-        } else {
-            continue;
-        };
-        let right = if x1 < width {
-            read_pixel(&frame.data, stride, x1, y)
-        } else {
-            left
-        };
         for x in x0..x1 {
             if known[y * width + x] != 0 {
                 continue;
             }
-            let weight = (x - x0 + 1) as u32;
-            let inv = span - weight;
+            let mut left = None;
+            let mut lx = x;
+            while lx > 0 {
+                lx -= 1;
+                if known[y * width + lx] != 0 {
+                    left = Some((lx, read_pixel(&frame.data, stride, lx, y)));
+                    break;
+                }
+            }
+            let mut right = None;
+            let mut rx = x + 1;
+            while rx < width {
+                if known[y * width + rx] != 0 {
+                    right = Some((rx, read_pixel(&frame.data, stride, rx, y)));
+                    break;
+                }
+                rx += 1;
+            }
             let start = y * stride + x * 4;
-            for c in 0..4 {
-                let value = (left[c] as u32 * inv + right[c] as u32 * weight) / span;
-                frame.data[start + c] = value as u8;
+            match (left, right) {
+                (Some((lx, l)), Some((rx, r))) => {
+                    let dl = (x - lx) as u32;
+                    let dr = (rx - x) as u32;
+                    let sum = dl + dr;
+                    for c in 0..4 {
+                        let value = (l[c] as u32 * dr + r[c] as u32 * dl) / sum;
+                        frame.data[start + c] = value as u8;
+                    }
+                }
+                (Some((_, l)), None) => {
+                    frame.data[start..start + 4].copy_from_slice(&l);
+                }
+                (None, Some((_, r))) => {
+                    frame.data[start..start + 4].copy_from_slice(&r);
+                }
+                (None, None) => {}
             }
         }
     }
@@ -531,6 +638,207 @@ impl CursorScrubber {
             self.stride = stride;
             self.bg = vec![0; frame.data.len()];
             self.known = vec![0; width as usize * height as usize];
+        }
+        if self.shape.len() != (CURSOR_MASK * CURSOR_MASK) as usize {
+            self.shape = vec![0; (CURSOR_MASK * CURSOR_MASK) as usize];
+            self.shape_candidate = vec![0; (CURSOR_MASK * CURSOR_MASK) as usize];
+            self.has_shape = false;
+            self.has_candidate = false;
+            self.candidate_pos = None;
+            if let Some(mask) = theme_cursor_shape() {
+                self.shape = mask;
+                self.has_shape = true;
+            }
+        }
+    }
+
+    fn shape_protects(&self, index: usize) -> bool {
+        self.shape[index] != 0
+            || (self.has_candidate && self.shape_candidate[index] != 0)
+    }
+
+    fn learn_shape(&mut self, frame: &CapturedFrame, pos: PointerPos) {
+        let width = frame.info.width as usize;
+        let height = frame.info.height as usize;
+        let stride = frame.info.stride;
+        let (cx, cy) = cursor_pixel(pos, frame.info.width, frame.info.height);
+        let mut mask = vec![0u8; (CURSOR_MASK * CURSOR_MASK) as usize];
+        let mut known_count = 0usize;
+        let mut changed = 0usize;
+        for sy in 0..CURSOR_MASK {
+            let y = cy - CURSOR_LEAD + sy;
+            if y < 0 || y >= height as i64 {
+                continue;
+            }
+            for sx in 0..CURSOR_MASK {
+                let x = cx - CURSOR_LEAD + sx;
+                if x < 0 || x >= width as i64 {
+                    continue;
+                }
+                let px = x as usize;
+                let py = y as usize;
+                if self.known[py * width + px] == 0 {
+                    continue;
+                }
+                known_count += 1;
+                let start = py * stride + px * 4;
+                let a = &self.bg[start..start + 4];
+                let b = &frame.data[start..start + 4];
+                if a[0].abs_diff(b[0]) > 4
+                    || a[1].abs_diff(b[1]) > 4
+                    || a[2].abs_diff(b[2]) > 4
+                {
+                    mask[(sy * CURSOR_MASK + sx) as usize] = 1;
+                    changed += 1;
+                }
+            }
+        }
+        if known_count < 100 || changed == 0 || changed > CURSOR_SHAPE_MAX_PIXELS {
+            self.has_candidate = false;
+            self.candidate_pos = None;
+            return;
+        }
+        let distinct = self.candidate_pos.map_or(false, |candidate_pos| candidate_pos != pos);
+        if self.has_candidate && mask == self.shape_candidate && (distinct || !self.has_shape) {
+            self.shape = mask;
+            self.has_shape = true;
+            self.has_candidate = false;
+            self.candidate_pos = None;
+        } else {
+            self.shape_candidate = mask;
+            self.has_candidate = true;
+            self.candidate_pos = Some(pos);
+        }
+    }
+
+    fn rect_changed_outside_shape(
+        &self,
+        frame: &CapturedFrame,
+        rect: (usize, usize, usize, usize),
+        pos: PointerPos,
+    ) -> bool {
+        let (x0, y0, x1, y1) = rect;
+        let width = frame.info.width as usize;
+        let stride = frame.info.stride;
+        let (cx, cy) = cursor_pixel(pos, frame.info.width, frame.info.height);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let sx = x as i64 - (cx - CURSOR_LEAD);
+                let sy = y as i64 - (cy - CURSOR_LEAD);
+                if (0..CURSOR_MASK).contains(&sx) && (0..CURSOR_MASK).contains(&sy) {
+                    if self.shape_protects((sy * CURSOR_MASK + sx) as usize) {
+                        continue;
+                    }
+                }
+                if self.known[y * width + x] == 0 {
+                    continue;
+                }
+                let start = y * stride + x * 4;
+                let a = &self.bg[start..start + 4];
+                let b = &frame.data[start..start + 4];
+                if a[0].abs_diff(b[0]) > 4
+                    || a[1].abs_diff(b[1]) > 4
+                    || a[2].abs_diff(b[2]) > 4
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn scrub_shaped(&mut self, frame: &mut CapturedFrame) {
+        let width = frame.info.width as usize;
+        let mut items = Vec::new();
+        let mut seen: Vec<PointerPos> = Vec::new();
+        for &(pos, _) in &self.recent {
+            if seen.contains(&pos) {
+                continue;
+            }
+            seen.push(pos);
+            let Some(rect) = cursor_mask(Some(pos), frame.info.width, frame.info.height) else {
+                continue;
+            };
+            let changed = self.rect_changed_outside_shape(frame, rect, pos);
+            let bg = save_rect(&self.bg, self.stride, rect);
+            let known = save_known(&self.known, width, rect);
+            items.push((pos, rect, changed, bg, known));
+        }
+        self.bg.copy_from_slice(&frame.data);
+        self.known.fill(1);
+        for (pos, rect, changed, bg, known) in &items {
+            let (cx, cy) = cursor_pixel(*pos, frame.info.width, frame.info.height);
+            let (x0, y0, x1, y1) = *rect;
+            let row = x1 - x0;
+            for index in 0..self.shape.len() {
+                if !self.shape_protects(index) {
+                    continue;
+                }
+                let sx = index as i64 % CURSOR_MASK;
+                let sy = index as i64 / CURSOR_MASK;
+                let x = cx - CURSOR_LEAD + sx;
+                let y = cy - CURSOR_LEAD + sy;
+                if x < 0
+                    || y < 0
+                    || x >= frame.info.width as i64
+                    || y >= frame.info.height as i64
+                {
+                    continue;
+                }
+                let px = x as usize;
+                let py = y as usize;
+                if px < x0 || px >= x1 || py < y0 || py >= y1 {
+                    continue;
+                }
+                let local = (py - y0) * row + (px - x0);
+                let dst = py * width + px;
+                let dst_off = py * self.stride + px * 4;
+                let src_off = local * 4;
+                if self.shape[index] != 0 {
+                    if !changed && known[local] != 0 {
+                        self.bg[dst_off..dst_off + 4].copy_from_slice(&bg[src_off..src_off + 4]);
+                        self.known[dst] = 1;
+                    } else {
+                        self.known[dst] = 0;
+                    }
+                } else {
+                    self.bg[dst_off..dst_off + 4].copy_from_slice(&bg[src_off..src_off + 4]);
+                    self.known[dst] = known[local];
+                }
+            }
+        }
+        for (pos, rect, _, _, _) in &items {
+            let (cx, cy) = cursor_pixel(*pos, frame.info.width, frame.info.height);
+            let (x0, y0, x1, y1) = *rect;
+            for index in 0..self.shape.len() {
+                if self.shape[index] == 0 {
+                    continue;
+                }
+                let sx = index as i64 % CURSOR_MASK;
+                let sy = index as i64 / CURSOR_MASK;
+                let x = cx - CURSOR_LEAD + sx;
+                let y = cy - CURSOR_LEAD + sy;
+                if x < 0
+                    || y < 0
+                    || x >= frame.info.width as i64
+                    || y >= frame.info.height as i64
+                {
+                    continue;
+                }
+                let px = x as usize;
+                let py = y as usize;
+                if px < x0 || px >= x1 || py < y0 || py >= y1 {
+                    continue;
+                }
+                if self.known[py * width + px] != 0 {
+                    let start = py * frame.info.stride + px * 4;
+                    frame.data[start..start + 4]
+                        .copy_from_slice(&self.bg[start..start + 4]);
+                }
+            }
+        }
+        for (_, rect, _, _, _) in &items {
+            inpaint_unknown(frame, &self.known, *rect);
         }
     }
 
@@ -593,6 +901,16 @@ impl CursorScrubber {
             return;
         }
         self.ensure(frame);
+        let current = frame
+            .cursor
+            .or_else(|| frame.cursor_events.last().copied());
+        if let Some(pos) = current {
+            self.learn_shape(frame, pos);
+        }
+        if self.has_shape {
+            self.scrub_shaped(frame);
+            return;
+        }
         let rects = self.candidate_rects(frame.info.width, frame.info.height);
         if rects.is_empty() {
             return;
@@ -640,6 +958,8 @@ impl CursorScrubber {
         for &rect in &rects {
             inpaint_unknown(frame, &self.known, rect);
         }
+        self.bg.copy_from_slice(&frame.data);
+        self.known.fill(1);
     }
 }
 
@@ -1006,6 +1326,62 @@ mod tests {
         changed.data[100 * stride + 100 * 4] = 0xee;
         scrubber.scrub(&mut changed);
         assert_eq!(changed.data[100 * stride + 100 * 4], 0x80);
+    }
+
+    #[test]
+    fn preserves_changed_content_outside_learned_cursor_shape() {
+        let width = 128u32;
+        let height = 128u32;
+        let stride = 512usize;
+        let p0 = PointerPos { x: 16384, y: 16384 };
+        let mut scrubber = CursorScrubber {
+            shape: vec![0; (CURSOR_MASK * CURSOR_MASK) as usize],
+            has_shape: true,
+            ..Default::default()
+        };
+        scrubber.shape[(CURSOR_LEAD * CURSOR_MASK + CURSOR_LEAD) as usize] = 1;
+
+        let mut base = self::frame(width, height, stride);
+        base.data.fill(0x10);
+        base.cursor = Some(p0);
+        base.data[32 * stride + 32 * 4] = 0xee;
+        scrubber.scrub(&mut base);
+        assert_eq!(base.data[32 * stride + 32 * 4], 0x10);
+
+        let mut changed = self::frame(width, height, stride);
+        changed.data.fill(0x10);
+        changed.cursor = Some(p0);
+        changed.data[32 * stride + 32 * 4] = 0xee;
+        changed.data[32 * stride + 34 * 4] = 0x80;
+        changed.data[36 * stride + 32 * 4] = 0x70;
+        scrubber.scrub(&mut changed);
+        assert_eq!(changed.data[32 * stride + 32 * 4], 0x10);
+        assert_eq!(changed.data[32 * stride + 34 * 4], 0x80);
+        assert_eq!(changed.data[36 * stride + 32 * 4], 0x70);
+    }
+
+    #[test]
+    fn parses_xcursor_cursor_shape() {
+        let mut data = Vec::new();
+        data.extend_from_slice(b"Xcur");
+        for value in [16u32, 1, 1, 0xfffd0002, 24, 28] {
+            data.extend_from_slice(&value.to_le_bytes());
+        }
+        for value in [36u32, 0xfffd0002, 24, 1, 2, 2, 0, 0, 0] {
+            data.extend_from_slice(&value.to_le_bytes());
+        }
+        for pixel in [0xff00_0000u32, 0x0000_0000, 0, 0] {
+            data.extend_from_slice(&pixel.to_le_bytes());
+        }
+        let mask = xcursor_shape(&data, 24).expect("shape");
+        assert_eq!(
+            mask[(CURSOR_LEAD * CURSOR_MASK + CURSOR_LEAD) as usize],
+            1
+        );
+        assert_eq!(
+            mask[(CURSOR_LEAD * CURSOR_MASK + CURSOR_LEAD + 1) as usize],
+            0
+        );
     }
 
     #[test]
