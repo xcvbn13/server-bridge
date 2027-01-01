@@ -177,13 +177,7 @@ func handleWebRTCInput(channel webrtcDataChannel, data []byte) error {
 	if err != nil {
 		return err
 	}
-	if event.kind == inputMove {
-		forwardNativePointer(event.x, event.y)
-	}
-	if err := desktopInput.apply(event); err != nil {
-		return err
-	}
-	return nil
+	return desktopInput.apply(event)
 }
 
 // handleWebRTCPointer processes the unordered/unreliable pointer channel.
@@ -197,11 +191,7 @@ func handleWebRTCPointer(_ webrtcDataChannel, data []byte) error {
 	if event.kind != inputMove {
 		return fmt.Errorf("pointer channel only accepts move events")
 	}
-	forwardNativePointer(event.x, event.y)
-	if err := desktopInput.apply(event); err != nil {
-		return err
-	}
-	return nil
+	return desktopInput.apply(event)
 }
 
 func writeDesktopClipboard(text string) error {
@@ -281,17 +271,14 @@ type webrtcDataChannel interface {
 }
 
 type uinputSink struct {
-	mu         sync.Mutex
-	ready      bool
-	failErr    error
-	failAt     time.Time
-	keyboard   *uinputDevice
-	pointer    *uinputDevice
-	keys       map[uint16]bool
-	buttons    map[int]bool
-	lastX      float64
-	lastY      float64
-	hasPointer bool
+	mu       sync.Mutex
+	ready    bool
+	failErr  error
+	failAt   time.Time
+	keyboard *uinputDevice
+	pointer  *uinputDevice
+	keys     map[uint16]bool
+	buttons  map[int]bool
 }
 
 func newUinputSink() *uinputSink {
@@ -306,14 +293,10 @@ func (s *uinputSink) apply(event inputEvent) error {
 	}
 	switch event.kind {
 	case inputMove:
-		if err := s.pointer.emit(
+		return s.pointer.emit(
 			inputEventWire{typ: evAbs, code: absX, value: int32(math.Round(event.x * 32767))},
 			inputEventWire{typ: evAbs, code: absY, value: int32(math.Round(event.y * 32767))},
-		); err != nil {
-			return err
-		}
-		s.lastX, s.lastY, s.hasPointer = event.x, event.y, true
-		return nil
+		)
 	case inputButton:
 		code, ok := mouseButtonCodes[event.button]
 		if !ok {
@@ -363,15 +346,6 @@ func (s *uinputSink) warm() {
 	if err := s.ensure(); err != nil {
 		fmt.Fprintf(os.Stderr, "webrtc input: %v\n", err)
 	}
-}
-
-func (s *uinputSink) lastPointer() (float64, float64, bool) {
-	if s == nil {
-		return 0, 0, false
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.lastX, s.lastY, s.hasPointer
 }
 
 func (s *uinputSink) ensure() error {

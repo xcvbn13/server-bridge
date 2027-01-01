@@ -124,7 +124,7 @@ DevTools or a WebSocket ping.
 
 | Area | Capabilities |
 |---|---|
-| **Remote desktop** | WebRTC streaming with H.264/VP9/VP8, automatic noVNC fallback, TURN relay support, DataChannel input, clipboard copy/paste, adaptive quality, reconnect handling, live connection stats, scaling controls, local browser cursor, and fullscreen keyboard capture where Keyboard Lock is supported. |
+| **Remote desktop** | WebRTC streaming with H.264/VP9/VP8, automatic noVNC fallback, TURN relay support, DataChannel input, clipboard copy/paste, adaptive quality, reconnect handling, live connection stats, scaling controls, captured remote cursor, and fullscreen keyboard capture where Keyboard Lock is supported. |
 | **Terminal and files** | Interactive terminal through an agent-side PTY. Remote file browser with upload, download, folder creation, and deletion, jailed to the configured file root. |
 | **Observability** | On-demand CPU, memory, swap, temperature, disk, and uptime metrics for each device. |
 | **Access control** | Single-use device enrollment tokens that expire after 24 hours; personal devices and shared device groups; role-based access for administrators, device owners, and group members; device rename, deletion, and ownership changes; user administration for creating users and administrators, resetting passwords, and deleting accounts. |
@@ -329,7 +329,7 @@ target symlinks are removed.
 ## Native capture helper
 
 <p align="center">
-  <img src="docs/assets/capture-pipeline.svg" alt="Animated capture pipeline: Wayland or X11 frames enter the Rust capture helper, cursor pixels are removed from frames, x264 encodes only changed content, and the browser draws the cursor locally." width="100%">
+  <img src="docs/assets/capture-pipeline.svg" alt="Animated capture pipeline: Wayland or X11 frames enter the Rust capture helper, are diffed, encoded with x264 when content changes, and sent as RTP to the browser, which hides its local cursor over the captured cursor." width="100%">
 </p>
 
 For H.264 sessions on `amd64` and `arm64`, the agent embeds a Rust helper that
@@ -338,15 +338,14 @@ or X11 via MIT-SHM, encodes with `libx264`, and streams framed H.264 directly
 over a local socket. Wayland capture runs in its own thread with an overlapped
 encoder pipeline.
 
-The agent sends normalized pointer positions to the helper over the same IPC
-socket. The helper removes Wayfire's embedded software cursor from captured
-frames using a clean-background buffer, recent cursor positions, and the cursor
-glyph shape (seeded from the Xcursor theme and refined from frames), so
-pointer-only movement does not trigger encodes even though
-`wlr-screencopy` can still embed the software cursor with `overlay_cursor=0`;
-the browser draws the cursor locally. Only cursor glyph pixels are replaced or
-locally inpainted; content changing near or under the pointer stays current.
-Non-cursor changes still encode normally.
+Capture frames include the remote cursor: Wayland requests cursor overlay with
+`capture_output(1, ...)`, and X11 overlays the cursor with XFixes. The browser
+hides its local cursor over the WebRTC video (`cursor: none`), so only the
+cursor captured in the frame is visible. Frame diff compares the full frame,
+including cursor pixels; pointer-only movement therefore triggers an encode.
+No cursor scrubber or cursor-position masking is used. `overlay_cursor=0` is
+not reliable on Wayfire outputs without a hardware cursor plane such as
+`NOOP-1`, which still embed the software cursor in every captured frame.
 
 The helper removes the `wf-recorder`/`ffmpeg` process, pipe, and UDP relay from
 the normal path. Identical frames are skipped, idle capture drops to 10 fps,
@@ -361,8 +360,8 @@ reduced active throughput, so neither is the default.
 Damage-region optimization is deferred. Wayfire and xdg-desktop-portal-wlr
 expose `copy_with_damage` and wlr-screencopy v3 damage events, but the current
 x264 path still encodes full frames; partial tile or delta updates need a new
-codec/transport pipeline. Pointer-only movement is already handled by cursor
-separation.
+codec/transport pipeline. Pointer-only movement currently triggers a full frame
+encode because the captured cursor is part of the frame.
 
 Set `WEBRTC_CAPTURE_STATS=1` in the agent service environment to log CPU,
 capture, conversion, and encode timings to the journal every 5 seconds. The

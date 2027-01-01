@@ -13,7 +13,7 @@ libc = "0.2"
 wayland-client = "0.31"
 wayland-protocols = "=0.32.12"
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
-x11rb = { version = "0.14", features = ["shm"] }
+x11rb = { version = "0.14", features = ["shm", "xfixes"] }
 x264-sys = "0.2.3"
 yuv = "0.8.24"
 

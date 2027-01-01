@@ -669,9 +669,8 @@ fn start_frame(
         .output
         .as_ref()
         .ok_or_else(|| "Wayland output missing".to_string())?;
-    // The browser draws the cursor locally; excluding it keeps pointer-only
-    // movement from producing changed frames and triggering a full encode.
-    let frame = manager.capture_output(0, output, &qh, ());
+    // Capture the cursor into frames; the browser hides its local cursor.
+    let frame = manager.capture_output(1, output, &qh, ());
     state.pending = Some(PendingFrame {
         frame,
         buffer: None,
