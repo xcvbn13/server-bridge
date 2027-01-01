@@ -184,7 +184,7 @@ ADMIN_USERNAME=admin
 ADMIN_PASSWORD=use-a-long-admin-password
 ALLOW_REGISTRATION=false
 MAX_UPLOAD_MB=75
-APP_VERSION=v0.7.5
+APP_VERSION=v0.7.5-2
 
 # ICE/TURN values from the WebRTC and TURN section below.
 STUN_URL=stun:bridge.example.com:3478
@@ -455,7 +455,7 @@ Server environment variables:
 | `ADMIN_USERNAME` | empty | Initial administrator username. Used only when no users exist. |
 | `ADMIN_PASSWORD` | empty | Initial administrator password; minimum 8 characters. |
 | `MAX_UPLOAD_MB` | `75` | Maximum size of one file upload. Set to `0` to disable the application limit. |
-| `APP_VERSION` | `v0.7.5` | Version text shown in the web UI. Change `APP_VERSION` in `deploy/.env`, then run `docker compose up -d` to apply without rebuilding. |
+| `APP_VERSION` | `v0.7.5-2` | Version text shown in the web UI. Change `APP_VERSION` in `deploy/.env`, then run `docker compose up -d` to apply without rebuilding. |
 | `STUN_URL` | empty | Comma-separated STUN/STUNS URLs supplied to WebRTC peers. |
 | `TURN_URL` | empty | Comma-separated TURN/TURNS URLs supplied to WebRTC peers. |
 | `TURN_SHARED_SECRET` | empty | coturn `static-auth-secret`; used to mint short-lived per-session TURN credentials. Never sent to browsers. |
