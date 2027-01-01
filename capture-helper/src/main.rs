@@ -534,6 +534,36 @@ impl CursorScrubber {
         }
     }
 
+    fn rect_dynamic(
+        &self,
+        frame: &CapturedFrame,
+        rect: (usize, usize, usize, usize),
+    ) -> bool {
+        let (x0, y0, x1, y1) = rect;
+        let width = frame.info.width as usize;
+        let stride = frame.info.stride;
+        let mut total = 0u32;
+        let mut changed = 0u32;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                if self.known[y * width + x] == 0 {
+                    continue;
+                }
+                total += 1;
+                let start = y * stride + x * 4;
+                let a = &self.bg[start..start + 4];
+                let b = &frame.data[start..start + 4];
+                if a[0].abs_diff(b[0]) > 4
+                    || a[1].abs_diff(b[1]) > 4
+                    || a[2].abs_diff(b[2]) > 4
+                {
+                    changed += 1;
+                }
+            }
+        }
+        total > 0 && changed * 100 >= total * 55
+    }
+
     fn candidate_rects(&self, width: u32, height: u32) -> Vec<(usize, usize, usize, usize)> {
         let mut rects = Vec::new();
         for (pos, _) in &self.recent {
@@ -567,6 +597,10 @@ impl CursorScrubber {
         if rects.is_empty() {
             return;
         }
+        let dynamic: Vec<bool> = rects
+            .iter()
+            .map(|&rect| self.rect_dynamic(frame, rect))
+            .collect();
         let saved: Vec<_> = rects
             .iter()
             .map(|&rect| {
@@ -579,9 +613,15 @@ impl CursorScrubber {
             .collect();
         self.bg.copy_from_slice(&frame.data);
         self.known.fill(1);
-        for (rect, bg, known) in saved {
+        for ((rect, bg, known), dynamic) in saved.into_iter().zip(dynamic) {
             restore_rect(&mut self.bg, self.stride, rect, &bg);
             restore_known(&mut self.known, self.width as usize, rect, &known);
+            if dynamic {
+                let width = self.width as usize;
+                for y in rect.1..rect.3 {
+                    self.known[y * width + rect.0..y * width + rect.2].fill(0);
+                }
+            }
         }
         let width = frame.info.width as usize;
         for &rect in &rects {
@@ -944,6 +984,28 @@ mod tests {
         };
         scrubber.scrub(&mut frame);
         assert_eq!(frame.data[40 * stride + 40 * 4], 0x10);
+    }
+
+    #[test]
+    fn refreshes_changed_content_under_recent_cursor_rects() {
+        let width = 128u32;
+        let height = 128u32;
+        let stride = 512usize;
+        let p0 = PointerPos { x: 16384, y: 16384 };
+        let p1 = PointerPos { x: 49151, y: 49151 };
+
+        let mut scrubber = CursorScrubber::default();
+        let mut base = self::frame(width, height, stride);
+        base.data.fill(0x10);
+        base.cursor = Some(p0);
+        scrubber.scrub(&mut base);
+
+        let mut changed = self::frame(width, height, stride);
+        changed.data.fill(0x80);
+        changed.cursor = Some(p1);
+        changed.data[100 * stride + 100 * 4] = 0xee;
+        scrubber.scrub(&mut changed);
+        assert_eq!(changed.data[100 * stride + 100 * 4], 0x80);
     }
 
     #[test]

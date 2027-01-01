@@ -343,7 +343,9 @@ socket. The helper removes Wayfire's embedded software cursor from captured
 frames using a clean-background buffer and recent cursor rectangles, so
 pointer-only movement does not trigger encodes even though
 `wlr-screencopy` can still embed the software cursor with `overlay_cursor=0`;
-the browser draws the cursor locally. Non-cursor changes still encode normally.
+the browser draws the cursor locally. When content inside those rectangles
+changes, the helper refreshes it from the current frame instead of restoring a
+stale background patch. Non-cursor changes still encode normally.
 
 The helper removes the `wf-recorder`/`ffmpeg` process, pipe, and UDP relay from
 the normal path. Identical frames are skipped, idle capture drops to 10 fps,
